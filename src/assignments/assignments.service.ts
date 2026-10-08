@@ -14,7 +14,6 @@ import { AnswerQuestionDto } from './dto/answer-question.dto';
 import {
   certificateInfo,
   courseCard,
-  CourseTree,
   isQuizContent,
   learnerProgress,
   QuizQuestion,
