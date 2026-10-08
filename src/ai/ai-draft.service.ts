@@ -97,6 +97,8 @@ export class AiDraftService {
       });
 
     try {
+      // start() made the course empty, so modules here are from an attempt that was interrupted (a restart) and is now re-run.
+      await this.prisma.module.deleteMany({ where: { courseId } });
       stage('reading_brief', 'active');
       await publish();
       const attachments = await this.prisma.aiAttachment.findMany({ where: { id: { in: attachmentIds }, orgId }, select: { text: true } });
@@ -195,9 +197,14 @@ export class AiDraftService {
       throw err;
     } finally {
       this.running.delete(job.id!);
-      await this.prisma.course.updateMany({ where: { id: courseId, aiJobId: job.id }, data: { aiJobId: null } });
+      await this.clearRunning(courseId, job.id);
       await this.prisma.aiAttachment.deleteMany({ where: { id: { in: attachmentIds }, orgId } });
     }
+  }
+
+  // Also used when a job is declared failed without running its own cleanup (stalled too often).
+  clearRunning(courseId: string, jobId: string | undefined) {
+    return this.prisma.course.updateMany({ where: { id: courseId, aiJobId: jobId }, data: { aiJobId: null } });
   }
 
   private throwIfCancelled(signal: AbortSignal) {

@@ -1,5 +1,5 @@
 import { NotFoundException } from '@nestjs/common';
-import { Processor, WorkerHost } from '@nestjs/bullmq';
+import { OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq';
 import { Job } from 'bullmq';
 import { PrismaService } from '../prisma/prisma.service';
 import { OpenAiService } from './openai.service';
@@ -35,6 +35,11 @@ export class AiOutlineProcessor extends WorkerHost {
   async process(job: Job<GenerateOutlineJobData | DraftJobData>): Promise<GenerateOutlineJobResult> {
     if (job.name === 'draft') return this.draft.run(job as Job<DraftJobData>);
     return this.generate(job as Job<GenerateOutlineJobData>);
+  }
+
+  @OnWorkerEvent('failed')
+  async onFailed(job: Job<GenerateOutlineJobData | DraftJobData> | undefined) {
+    if (job?.name === 'draft') await this.draft.clearRunning(job.data.courseId, job.id);
   }
 
   private async generate(job: Job<GenerateOutlineJobData>): Promise<GenerateOutlineJobResult> {
