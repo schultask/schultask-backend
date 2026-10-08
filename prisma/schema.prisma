@@ -12,28 +12,53 @@ model Organization {
   name      String
   createdAt DateTime @default(now()) @map("created_at")
 
-  users              User[]
-  roles              Role[]
-  courses            Course[]
-  assignments        Assignment[]
-  learningEvents     LearningEvent[]
-  dailyActiveUsers   DailyActiveUsers[]
-  invites            Invite[]
-  certificates       Certificate[]
-  notifications      Notification[]
+  users                         User[]
+  roles                         Role[]
+  courses                       Course[]
+  assignments                   Assignment[]
+  learningEvents                LearningEvent[]
+  dailyActiveUsers              DailyActiveUsers[]
+  invites                       Invite[]
+  certificates                  Certificate[]
+  notifications                 Notification[]
   // Printed on certificates; edited in company settings.
-  signerName         String?            @map("signer_name")
-  signerTitle        String?            @map("signer_title")
+  signerName                    String?            @map("signer_name")
+  signerTitle                   String?            @map("signer_title")
   // Company setting (Data & privacy). "full_names" shows everyone's name,
   // "initials_only" nobody's, "opt_in" only people who agreed.
-  leaderboardEnabled Boolean            @default(true) @map("leaderboard_enabled")
-  leaderboardPolicy  LeaderboardPolicy  @default(opt_in) @map("leaderboard_policy")
+  leaderboardEnabled            Boolean            @default(true) @map("leaderboard_enabled")
+  leaderboardPolicy             LeaderboardPolicy  @default(opt_in) @map("leaderboard_policy")
   // Seats on the plan; only active accounts use one (pending invites hold one until accepted).
-  seatLimit          Int                @default(50) @map("seat_limit")
+  seatLimit                     Int                @default(50) @map("seat_limit")
   // The admin dismissed the first-run setup checklist.
-  onboardingSkipped  Boolean            @default(false) @map("onboarding_skipped")
-  teams              Team[]
-  auditLogs          AuditLog[]
+  onboardingSkipped             Boolean            @default(false) @map("onboarding_skipped")
+  // The person who signed the company up; the only one who sees billing.
+  ownerId                       String?            @map("owner_id")
+  // Company settings.
+  logoKey                       String?            @map("logo_key")
+  logoUpdatedAt                 DateTime?          @map("logo_updated_at")
+  defaultLanguage               String             @default("en") @map("default_language")
+  timeZone                      String             @default("Europe/Berlin") @map("time_zone")
+  contactEmail                  String?            @map("contact_email")
+  defaultRemindersOn            Boolean            @default(true) @map("default_reminders_on")
+  defaultQuizPassMarkPct        Int                @default(80) @map("default_quiz_pass_mark_pct")
+  // Data & privacy settings.
+  retentionMonths               Int                @default(24) @map("retention_months")
+  aiDraftingEnabled             Boolean            @default(true) @map("ai_drafting_enabled")
+  aiUploadedDocumentsAllowed    Boolean            @default(true) @map("ai_uploaded_documents_allowed")
+  publicCertificateVerification Boolean            @default(true) @map("public_certificate_verification")
+  // Plan. Billing v1 is invoice + bank transfer, set by us, no card payment.
+  planName                      String             @default("Team") @map("plan_name")
+  billingInterval               String             @default("yearly") @map("billing_interval")
+  planPriceCents                Int                @default(0) @map("plan_price_cents")
+  renewsOn                      DateTime           @default(dbgenerated("(CURRENT_DATE + interval '1 year')")) @map("renews_on") @db.Date
+  teams                         Team[]
+  auditLogs                     AuditLog[]
+  invoices                      Invoice[]
+  addons                        Addon[]
+  seatRequests                  SeatRequest[]
+  aiDraftLogs                   AiDraftLog[]
+  owner                         User?              @relation("OrgOwner", fields: [ownerId], references: [id], onDelete: SetNull)
 
   @@map("organizations")
 }
@@ -69,6 +94,7 @@ model User {
   certificates       Certificate[]
   notifications      Notification[]
   team               Team?              @relation(fields: [teamId], references: [id], onDelete: SetNull)
+  ownedOrgs          Organization[]     @relation("OrgOwner")
 
   // Global, not per-org: signup/login look up a user by email alone (one
   // email = one account, ever), so the constraint has to match that or the
@@ -531,4 +557,77 @@ model AuditLog {
 
   @@index([orgId, createdAt])
   @@map("audit_logs")
+}
+
+enum InvoiceStatus {
+  open
+  paid
+}
+
+// Created by us (billing v1 is invoice + bank transfer). "Overdue" is not
+// stored: it is an open invoice past its due date.
+model Invoice {
+  id          String        @id // "SCH-2026-0142"
+  orgId       String        @map("org_id")
+  issuedOn    DateTime      @map("issued_on") @db.Date
+  dueOn       DateTime      @map("due_on") @db.Date
+  amountCents Int           @map("amount_cents")
+  status      InvoiceStatus @default(open)
+  createdAt   DateTime      @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [orgId], references: [id])
+
+  @@index([orgId, issuedOn])
+  @@map("invoices")
+}
+
+enum AddonStatus {
+  requested
+  active
+}
+
+// A catalogue course the company asked to add on top of its plan.
+model Addon {
+  id          String      @id @default(uuid())
+  orgId       String      @map("org_id")
+  courseId    String      @map("course_id")
+  courseTitle String      @map("course_title")
+  status      AddonStatus @default(requested)
+  note        String?
+  requestedAt DateTime    @default(now()) @map("requested_at")
+  activatedAt DateTime?   @map("activated_at")
+
+  organization Organization @relation(fields: [orgId], references: [id])
+
+  @@unique([orgId, courseId])
+  @@map("addons")
+}
+
+model SeatRequest {
+  id          String   @id @default(uuid())
+  orgId       String   @map("org_id")
+  requestedBy String   @map("requested_by")
+  seats       Int
+  note        String?
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [orgId], references: [id])
+
+  @@map("seat_requests")
+}
+
+// Which content AI drafted and who asked; never the uploaded documents.
+model AiDraftLog {
+  id                   String   @id @default(uuid())
+  orgId                String   @map("org_id")
+  courseId             String?  @map("course_id")
+  courseTitle          String   @map("course_title")
+  createdBy            String   @map("created_by")
+  usedUploadedDocument Boolean  @default(false) @map("used_uploaded_document")
+  createdAt            DateTime @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [orgId], references: [id])
+
+  @@index([orgId, createdAt])
+  @@map("ai_draft_logs")
 }

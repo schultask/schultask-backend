@@ -21,6 +21,8 @@ const PERMISSIONS: Array<{ resource: string; action: string }> = [
   { resource: 'role', action: 'update' },
   { resource: 'role', action: 'delete' },
   { resource: 'analytics', action: 'view_org' },
+  { resource: 'company', action: 'read' },
+  { resource: 'company', action: 'update' },
 ];
 
 // System roles (orgId = null) — shared across every org, not duplicated per
@@ -37,6 +39,7 @@ const ROLE_PERMISSIONS: Record<string, Array<{ resource: string; action: string 
     { resource: 'user', action: 'invite' },
     { resource: 'user', action: 'read' },
     { resource: 'analytics', action: 'view_org' },
+    { resource: 'company', action: 'read' },
   ],
   // No assignment permission: learners reach their own assignments/enrollments
   // by ownership (GET /assignments/me, /enrollments/me), not org-scoped CASL
