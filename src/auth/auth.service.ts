@@ -86,7 +86,7 @@ export class AuthService {
       );
     }
 
-    const user = await this.prisma.user.findFirst({ where: { email: dto.email } });
+    const user = await this.prisma.user.findFirst({ where: { email: dto.email, deletedAt: null } });
     const valid = await bcrypt.compare(dto.password, user?.passwordHash ?? DUMMY_HASH);
     if (!user || !valid) {
       // Counted per email string whether or not the account exists, so the
@@ -128,7 +128,7 @@ export class AuthService {
     if (!stored) {
       throw apiError(HttpStatus.GONE, 'magic_link_expired', 'This link expired. Request a new one.');
     }
-    const user = await this.prisma.user.findUnique({ where: { id: stored.data.userId } });
+    const user = await this.prisma.user.findFirst({ where: { id: stored.data.userId, deletedAt: null } });
     if (!user) {
       throw apiError(HttpStatus.GONE, 'magic_link_expired', 'This link expired. Request a new one.');
     }
@@ -159,7 +159,7 @@ export class AuthService {
 
     const passwordHash = await bcrypt.hash(password, 10);
     const user = await this.prisma.user
-      .update({ where: { id: stored.data.userId }, data: { passwordHash } })
+      .update({ where: { id: stored.data.userId, deletedAt: null }, data: { passwordHash } })
       .catch(() => null);
     if (!user) throw this.resetGone();
 
@@ -188,7 +188,7 @@ export class AuthService {
       // At most one email per address and kind per cooldown window; unknown addresses take the slot too, so behaviour matches.
       const fresh = await this.redis.set(`link-cooldown:${kind}:${email.toLowerCase()}`, '1', 'EX', RESEND_AFTER_SECONDS, 'NX');
       if (!fresh) return;
-      const user = await this.prisma.user.findFirst({ where: { email } });
+      const user = await this.prisma.user.findFirst({ where: { email, deletedAt: null } });
       if (!user) return;
       const token = await this.tokens.issue<UserTokenData>(kind, { userId: user.id }, ttlSeconds);
       const origin = this.config.get<string>('FRONTEND_ORIGIN', 'http://localhost:3000');

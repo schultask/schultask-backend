@@ -5,6 +5,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { CoursesService } from '../courses/courses.service';
 import { StorageService } from '../storage/storage.service';
 import { CertificatesService } from '../certificates/certificates.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import { AppAbility } from '../casl/casl-ability.factory';
 import { CreateAssignmentDto } from './dto/create-assignment.dto';
 import { UpdateProgressDto } from './dto/update-progress.dto';
@@ -45,6 +46,7 @@ export class AssignmentsService {
     private readonly courses: CoursesService,
     private readonly storage: StorageService,
     private readonly certificates: CertificatesService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   // Two ids cross an org boundary here — the course and every target user —
@@ -66,8 +68,8 @@ export class AssignmentsService {
       throw new BadRequestException('One or more target users are invalid for this organization');
     }
 
-    return this.prisma.$transaction(async (tx) => {
-      const assignment = await tx.assignment.create({
+    const assignment = await this.prisma.$transaction(async (tx) => {
+      const created = await tx.assignment.create({
         data: {
           orgId,
           courseId: dto.courseId,
@@ -89,8 +91,15 @@ export class AssignmentsService {
         skipDuplicates: true,
       });
 
-      return assignment;
+      return created;
     });
+
+    const enrollments = await this.prisma.enrollment.findMany({
+      where: { courseId: dto.courseId, userId: { in: uniqueUserIds } },
+      select: { id: true, userId: true },
+    });
+    await this.notifications.notifyAssigned(orgId, course, assignment.dueDate, enrollments);
+    return assignment;
   }
 
   async findAll(ability: AppAbility) {

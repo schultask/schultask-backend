@@ -51,7 +51,7 @@ export class SessionService {
     if (!record) throw new UnauthorizedException('Invalid or expired refresh token');
 
     await this.redis.srem(USER_SESSIONS_PREFIX + record.userId, refreshToken);
-    const user = await this.prisma.user.findUnique({ where: { id: record.userId } });
+    const user = await this.prisma.user.findFirst({ where: { id: record.userId, deletedAt: null } });
     if (!user) throw new UnauthorizedException('Invalid or expired refresh token');
     return this.issue(user.id, user.orgId, record.keep);
   }

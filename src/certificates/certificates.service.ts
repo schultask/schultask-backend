@@ -6,6 +6,7 @@ import { courseTreeInclude, loadLearnerActivity, streakDays } from '../assignmen
 import { CourseTree, courseCard, isQuizContent } from '../assignments/learner-course';
 import { apiError } from '../common/api-error';
 import { MailService } from '../mail/mail.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import { PrismaService } from '../prisma/prisma.service';
 
 type CertificateStatus = 'valid' | 'expired' | 'revoked';
@@ -38,6 +39,7 @@ export class CertificatesService {
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
     private readonly mail: MailService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   statusOf(cert: Certificate): CertificateStatus {
@@ -124,7 +126,9 @@ export class CertificatesService {
     for (let attempt = 0; attempt < 8; attempt++) {
       const id = `SCH-${completedAt.getUTCFullYear()}-${String(randomInt(0, 100000)).padStart(5, '0')}`;
       try {
-        return await this.prisma.certificate.create({ data: { id, ...data } });
+        const created = await this.prisma.certificate.create({ data: { id, ...data } });
+        await this.notifications.notifyCertificateReady(user.orgId, user.id, course, enrollmentId);
+        return created;
       } catch (err) {
         if (!(err instanceof Prisma.PrismaClientKnownRequestError) || err.code !== 'P2002') throw err;
         const raced = await this.prisma.certificate.findUnique({ where: { enrollmentId } });

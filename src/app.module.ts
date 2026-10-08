@@ -16,6 +16,9 @@ import { AiModule } from './ai/ai.module';
 import { ExportModule } from './export/export.module';
 import { InvitesModule } from './invites/invites.module';
 import { CertificatesModule } from './certificates/certificates.module';
+import { MeModule } from './me/me.module';
+import { NotificationsModule } from './notifications/notifications.module';
+import { GamificationModule } from './gamification/gamification.module';
 
 @Module({
   imports: [
@@ -47,6 +50,9 @@ import { CertificatesModule } from './certificates/certificates.module';
     ExportModule,
     InvitesModule,
     CertificatesModule,
+    MeModule,
+    NotificationsModule,
+    GamificationModule,
   ],
   controllers: [HealthController],
 })
