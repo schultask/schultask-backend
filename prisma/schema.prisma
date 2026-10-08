@@ -28,10 +28,12 @@ model Organization {
   // "initials_only" nobody's, "opt_in" only people who agreed.
   leaderboardEnabled            Boolean            @default(true) @map("leaderboard_enabled")
   leaderboardPolicy             LeaderboardPolicy  @default(opt_in) @map("leaderboard_policy")
-  // Seats on the plan; only active accounts use one (pending invites hold one until accepted).
-  seatLimit                     Int                @default(50) @map("seat_limit")
+  // Seats on the plan; null = no limit (nothing enforces a limit today).
+  seatLimit                     Int?               @map("seat_limit")
   // The admin dismissed the first-run setup checklist.
   onboardingSkipped             Boolean            @default(false) @map("onboarding_skipped")
+  // false (default): managers see aggregate results only; named results are for admins.
+  managersSeeNamedResults       Boolean            @default(false) @map("managers_see_named_results")
   // The person who signed the company up; the only one who sees billing.
   ownerId                       String?            @map("owner_id")
   // Company settings.
@@ -79,7 +81,6 @@ model User {
   // Soft delete: the account stops working at once; a nightly job removes
   // the row (and the learner's events) 30 days later. Certificates stay.
   deletedAt              DateTime? @map("deleted_at")
-  teamId                 String?   @map("team_id")
   createdAt              DateTime  @default(now()) @map("created_at")
 
   organization       Organization       @relation(fields: [orgId], references: [id])
@@ -93,7 +94,7 @@ model User {
   lessonNotes        LessonNote[]
   certificates       Certificate[]
   notifications      Notification[]
-  team               Team?              @relation(fields: [teamId], references: [id], onDelete: SetNull)
+  teamMemberships    TeamMember[]
   ownedOrgs          Organization[]     @relation("OrgOwner")
 
   // Global, not per-org: signup/login look up a user by email alone (one
@@ -530,7 +531,7 @@ model Team {
   createdAt DateTime @default(now()) @map("created_at")
 
   organization Organization @relation(fields: [orgId], references: [id])
-  members      User[]
+  memberships  TeamMember[]
   invites      Invite[]
 
   @@unique([orgId, name])
@@ -546,12 +547,14 @@ enum AssignmentTargetKind {
 // Who did something sensitive and when (for example an export with real
 // names). Append-only; read only through a future audit view.
 model AuditLog {
-  id        String   @id @default(uuid())
-  orgId     String   @map("org_id")
-  userId    String   @map("user_id")
-  action    String
-  details   Json?
-  createdAt DateTime @default(now()) @map("created_at")
+  id         String   @id @default(uuid())
+  orgId      String   @map("org_id")
+  userId     String   @map("user_id")
+  action     String
+  objectType String?  @map("object_type")
+  objectId   String?  @map("object_id")
+  details    Json?
+  createdAt  DateTime @default(now()) @map("created_at")
 
   organization Organization @relation(fields: [orgId], references: [id])
 
@@ -630,4 +633,17 @@ model AiDraftLog {
 
   @@index([orgId, createdAt])
   @@map("ai_draft_logs")
+}
+
+// A person can be in several teams (FA5.1.11).
+model TeamMember {
+  teamId String @map("team_id")
+  userId String @map("user_id")
+
+  team Team @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([teamId, userId])
+  @@index([userId])
+  @@map("team_members")
 }
