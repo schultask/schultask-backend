@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
 import { accessibleBy } from '@casl/prisma';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { AbilityGuard } from '../casl/ability.guard';
@@ -9,8 +9,10 @@ import { CurrentUser, CurrentUserPayload } from '../auth/current-user.decorator'
 import { UsersService } from './users.service';
 import { InviteUserDto } from './dto/invite-user.dto';
 import { CreateTeamDto } from './dto/create-team.dto';
+import { SetTeamsDto } from './dto/set-teams.dto';
 import { ListUsersDto } from './dto/list-users.dto';
 import { PeopleService } from './people.service';
+import { NamedResultsService } from '../company/named-results.service';
 
 @Controller()
 @UseGuards(JwtAuthGuard, AbilityGuard)
@@ -19,6 +21,7 @@ export class UsersController {
     private readonly prisma: PrismaService,
     private readonly users: UsersService,
     private readonly people: PeopleService,
+    private readonly named: NamedResultsService,
   ) {}
 
   // Org-scoping proof: the `read`/`User` ability carries `{ orgId }` as a
@@ -32,7 +35,7 @@ export class UsersController {
     @CurrentUser() user: CurrentUserPayload,
     @Query() query: ListUsersDto,
   ) {
-    if (query.page !== undefined || query.q || query.teamId || query.role) return this.people.list(user.orgId, query);
+    if (query.page !== undefined || query.q || query.teamId || query.role) return this.people.list(user.orgId, query, await this.named.canSee(user.id, user.orgId));
     return this.prisma.user.findMany({
       where: accessibleBy(req.ability, 'read').User,
       select: { id: true, name: true, email: true, createdAt: true },
@@ -42,7 +45,7 @@ export class UsersController {
   @Post('users')
   @CheckAbility('invite', 'User')
   invite(@CurrentUser() user: CurrentUserPayload, @Body() dto: InviteUserDto) {
-    return this.users.invite(user.orgId, dto);
+    return this.users.invite(user.orgId, user.id, dto);
   }
 
   @Get('teams')
@@ -55,5 +58,17 @@ export class UsersController {
   @CheckAbility('invite', 'User')
   createTeam(@CurrentUser() user: CurrentUserPayload, @Body() dto: CreateTeamDto) {
     return this.people.createTeam(user.orgId, dto);
+  }
+
+  @Get('users/:id/teams')
+  @CheckAbility('read', 'User')
+  userTeams(@CurrentUser() user: CurrentUserPayload, @Param('id') id: string) {
+    return this.people.teamsOf(user.orgId, id);
+  }
+
+  @Put('users/:id/teams')
+  @CheckAbility('update', 'User')
+  setUserTeams(@CurrentUser() user: CurrentUserPayload, @Param('id') id: string, @Body() dto: SetTeamsDto) {
+    return this.people.setTeams(user.orgId, user.id, id, dto.teamIds);
   }
 }

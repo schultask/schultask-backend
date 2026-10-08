@@ -4,6 +4,7 @@ import { Cron } from '@nestjs/schedule';
 import { Queue } from 'bullmq';
 import { createHash } from 'crypto';
 import type Redis from 'ioredis';
+import { AuditService } from '../audit/audit.service';
 import { SessionService } from '../auth/session.service';
 import { apiError } from '../common/api-error';
 import { rateLimit } from '../common/rate-limit';
@@ -25,6 +26,7 @@ export class MeService {
     private readonly prisma: PrismaService,
     private readonly sessions: SessionService,
     private readonly company: CompanyService,
+    private readonly audit: AuditService,
     @InjectQueue(DATA_EXPORT_QUEUE) private readonly exportQueue: Queue<{ userId: string }>,
     @Inject(REDIS_CLIENT) private readonly redis: Redis,
   ) {}
@@ -32,7 +34,7 @@ export class MeService {
   async get(userId: string) {
     const user = await this.prisma.user.findUniqueOrThrow({
       where: { id: userId },
-      include: { organization: true, userRoles: { include: { role: true } } },
+      include: { organization: true, userRoles: { include: { role: true } }, teamMemberships: { select: { team: { select: { id: true, name: true } } }, orderBy: { team: { name: 'asc' } } } },
     });
     const names = user.userRoles.map((ur) => ur.role.name);
     return {
@@ -42,7 +44,7 @@ export class MeService {
       email: user.email,
       role: ROLE_ORDER.find((r) => names.includes(r)) ?? 'learner',
       language: user.language === 'de' ? ('de' as const) : ('en' as const),
-      team: null, // arrives with teams
+      team: user.teamMemberships[0]?.team ?? null,
       org: { id: user.organization.id, name: user.organization.name, logoUrl: this.company.logoUrl(user.organization) },
       leaderboardOptIn: user.leaderboardOptIn,
       notifications: {
@@ -99,19 +101,21 @@ export class MeService {
     }
     await this.prisma.user.update({ where: { id: userId }, data: { deletedAt: new Date() } });
     await this.sessions.revokeAll(userId);
+    await this.audit.log({ orgId: user.orgId, userId, action: 'user.deleted', objectType: 'user', objectId: userId });
   }
 
   @Cron('0 3 * * *')
   async purgeDeleted() {
     const cutoff = new Date(Date.now() - PURGE_AFTER_DAYS * DAY_MS);
-    const users = await this.prisma.user.findMany({ where: { deletedAt: { lt: cutoff } }, select: { id: true } });
-    for (const { id } of users) {
+    const users = await this.prisma.user.findMany({ where: { deletedAt: { lt: cutoff } }, select: { id: true, orgId: true } });
+    for (const { id, orgId } of users) {
       // Events have no cascade (they are an append-only log), so they go
       // first; the rest of the learner's rows cascade from the user.
       await this.prisma.$transaction([
         this.prisma.learningEvent.deleteMany({ where: { userId: id } }),
         this.prisma.user.delete({ where: { id } }),
       ]);
+      await this.audit.log({ orgId, userId: id, action: 'user.purged', objectType: 'user', objectId: id });
     }
     if (users.length) this.logger.log(`Purged ${users.length} deleted account(s)`);
   }

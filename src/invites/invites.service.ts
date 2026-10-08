@@ -7,6 +7,7 @@ import { PasswordPolicyService } from '../auth/password-policy.service';
 import { SessionService } from '../auth/session.service';
 import { apiError } from '../common/api-error';
 import { CompanyService } from '../company/company.service';
+import { AuditService } from '../audit/audit.service';
 import { MailService } from '../mail/mail.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { AcceptInviteDto } from './dto/accept-invite.dto';
@@ -23,6 +24,7 @@ export class InvitesService {
     private readonly config: ConfigService,
     private readonly mail: MailService,
     private readonly company: CompanyService,
+    private readonly audit: AuditService,
     private readonly sessions: SessionService,
     private readonly passwords: PasswordPolicyService,
   ) {}
@@ -40,16 +42,8 @@ export class InvitesService {
       if (known !== teamIds.length) throw new BadRequestException('One or more teams are invalid for this organization');
     }
 
-    // Seats: active accounts use one; a pending invite holds one until it is
-    // accepted or expires, so accepting can never push the org over its plan.
-    const [activeUsers, pendingInvites] = await Promise.all([
-      this.prisma.user.count({ where: { orgId, deletedAt: null } }),
-      this.prisma.invite.count({ where: { orgId, acceptedAt: null, expiresAt: { gt: new Date() } } }),
-    ]);
-    let seatsLeft = org.seatLimit - activeUsers - pendingInvites;
-
     let sent = 0;
-    const skipped: { email: string; reason: 'already_member' | 'seat_limit' }[] = [];
+    const skipped: { email: string; reason: 'already_member' }[] = [];
     const seen = new Set<string>();
 
     for (const item of dto.invites) {
@@ -67,14 +61,7 @@ export class InvitesService {
         continue;
       }
 
-      // Re-inviting replaces the pending invite, so it keeps its own seat.
-      const replacing = await this.prisma.invite.count({ where: { orgId, email, acceptedAt: null, expiresAt: { gt: new Date() } } });
-      if (!replacing && seatsLeft <= 0) {
-        skipped.push({ email, reason: 'seat_limit' });
-        continue;
-      }
-      if (!replacing) seatsLeft--;
-
+      // Re-inviting replaces the pending invite, so only the newest link works.
       const token = randomBytes(32).toString('base64url');
       await this.prisma.$transaction([
         this.prisma.invite.deleteMany({ where: { orgId, email, acceptedAt: null } }),
@@ -91,16 +78,14 @@ export class InvitesService {
           },
         }),
       ]);
+      const invite = await this.prisma.invite.findFirstOrThrow({ where: { orgId, email, acceptedAt: null }, select: { id: true } });
+      await this.audit.log({ orgId, userId: inviterId, action: 'user.invited', objectType: 'invite', objectId: invite.id, details: { role: item.role } });
       await this.mail.send({
         to: email,
         subject: `${inviter.name} invited you to ${org.name} on Schultask`,
         text: `${inviter.name} invited you to join ${org.name} on Schultask.\n\nAccept the invite (valid for 7 days):\n\n${origin}/invite/${token}\n`,
       });
       sent++;
-    }
-    // Nothing could be sent because the plan is full: tell the UI to offer more seats.
-    if (sent === 0 && skipped.length > 0 && skipped.every((s) => s.reason === 'seat_limit')) {
-      throw apiError(HttpStatus.CONFLICT, 'seat_limit', 'Your plan has no free seats left.');
     }
     return { sent, skipped };
   }
@@ -140,11 +125,15 @@ export class InvitesService {
         });
         if (claimed.count !== 1) throw this.gone();
         const created = await tx.user.create({
-          data: { orgId: invite.orgId, email: invite.email, name: dto.name, passwordHash, teamId: invite.teamId },
+          data: { orgId: invite.orgId, email: invite.email, name: dto.name, passwordHash },
         });
+        if (invite.teamId && (await tx.team.count({ where: { id: invite.teamId, orgId: invite.orgId } }))) {
+          await tx.teamMember.create({ data: { teamId: invite.teamId, userId: created.id } });
+        }
         await tx.userRole.create({ data: { userId: created.id, roleId: role.id } });
         return created;
       });
+      await this.audit.log({ orgId: user.orgId, userId: user.id, action: 'user.joined', objectType: 'user', objectId: user.id, details: { role: invite.role } });
       return this.sessions.issue(user.id, user.orgId);
     } catch (err) {
       // The address registered elsewhere after the invite went out.

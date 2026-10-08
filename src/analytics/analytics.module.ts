@@ -10,10 +10,11 @@ import { OverviewService } from './overview.service';
 import { RemindersService } from './reminders.service';
 import { ReportsService } from './reports.service';
 import { MailModule } from '../mail/mail.module';
+import { CompanyModule } from '../company/company.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 
 @Module({
-  imports: [CaslModule, CoursesModule, MailModule, NotificationsModule],
+  imports: [CaslModule, CoursesModule, MailModule, NotificationsModule, CompanyModule],
   controllers: [AnalyticsController, AdminController],
   providers: [AnalyticsService, RollupService, OverviewService, AdminSummaryService, RemindersService, ReportsService],
 })

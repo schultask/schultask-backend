@@ -20,6 +20,7 @@ import { MeModule } from './me/me.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { GamificationModule } from './gamification/gamification.module';
 import { CompanyModule } from './company/company.module';
+import { AuditModule } from './audit/audit.module';
 
 @Module({
   imports: [
@@ -55,6 +56,7 @@ import { CompanyModule } from './company/company.module';
     NotificationsModule,
     GamificationModule,
     CompanyModule,
+    AuditModule,
   ],
   controllers: [HealthController],
 })

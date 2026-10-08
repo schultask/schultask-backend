@@ -54,21 +54,21 @@ export class CoursesController {
 
   @Patch(':id')
   @CheckAbility('update', 'Course')
-  update(@Req() req: AbilityRequest, @Param('id') id: string, @Body() dto: UpdateCourseDto) {
-    return this.courses.update(req.ability, id, dto);
+  update(@Req() req: AbilityRequest, @CurrentUser() user: CurrentUserPayload, @Param('id') id: string, @Body() dto: UpdateCourseDto) {
+    return this.courses.update(req.ability, user, id, dto);
   }
 
   @Delete(':id')
   @HttpCode(204)
   @CheckAbility('delete', 'Course')
-  remove(@Req() req: AbilityRequest, @Param('id') id: string) {
-    return this.courses.remove(req.ability, id);
+  remove(@Req() req: AbilityRequest, @CurrentUser() user: CurrentUserPayload, @Param('id') id: string) {
+    return this.courses.remove(req.ability, user, id);
   }
 
   @Post(':id/publish')
   @CheckAbility('publish', 'Course')
-  publish(@Req() req: AbilityRequest, @Param('id') id: string) {
-    return this.courses.publish(req.ability, id);
+  publish(@Req() req: AbilityRequest, @CurrentUser() user: CurrentUserPayload, @Param('id') id: string) {
+    return this.courses.publish(req.ability, user, id);
   }
 
   @Post(':id/thumbnail')

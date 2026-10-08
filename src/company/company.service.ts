@@ -100,21 +100,31 @@ export class CompanyService {
     return { stream, contentType };
   }
 
-  private privacy(org: Organization) {
+  // Who processes the data and where. The same for every company, and
+  // public (FA5.2.4): the AI provider is part of the list.
+  subprocessors() {
+    const region = this.config.get<string>('HOSTING_REGION', 'Germany');
     const mode = this.config.get<string>('AI_PROVIDER_MODE') === 'eu_hosted' ? ('eu_hosted' as const) : ('test' as const);
     return {
       hosting: {
-        region: this.config.get<string>('HOSTING_REGION', 'Germany'),
+        region,
         processors: [
-          { name: 'Schultask hosting', purpose: 'Application and database', region: this.config.get<string>('HOSTING_REGION', 'Germany') },
+          { name: 'Schultask hosting', purpose: 'Application and database', region },
           { name: 'Email delivery', purpose: 'Assignment and reminder emails', region: 'EU' },
         ],
       },
       aiProvider: { name: mode === 'eu_hosted' ? 'EU-hosted AI service' : 'Development AI service', mode },
+    };
+  }
+
+  private privacy(org: Organization) {
+    return {
+      ...this.subprocessors(),
       retentionMonths: org.retentionMonths,
       ai: { draftingEnabled: org.aiDraftingEnabled, uploadedDocumentsAllowed: org.aiUploadedDocumentsAllowed },
       leaderboard: { enabled: org.leaderboardEnabled, policy: org.leaderboardPolicy },
       publicCertificateVerification: org.publicCertificateVerification,
+      namedResultsForManagers: org.managersSeeNamedResults,
     };
   }
 
@@ -132,6 +142,7 @@ export class CompanyService {
         leaderboardEnabled: dto.leaderboard?.enabled,
         leaderboardPolicy: dto.leaderboard?.policy,
         publicCertificateVerification: dto.publicCertificateVerification,
+        managersSeeNamedResults: dto.namedResultsForManagers,
       },
     });
     return this.privacy(org);

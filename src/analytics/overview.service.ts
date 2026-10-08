@@ -22,7 +22,7 @@ export class OverviewService {
       JOIN users u ON u.id = e.user_id
       WHERE e.org_id = ${orgId} AND u.deleted_at IS NULL
         AND e.created_at >= ${from} AND e.created_at < ${new Date(to.getTime() + DAY_MS)}
-        ${teamId ? Prisma.sql`AND u.team_id = ${teamId}` : Prisma.empty}
+        ${teamId ? Prisma.sql`AND EXISTS (SELECT 1 FROM team_members tm WHERE tm.user_id = u.id AND tm.team_id = ${teamId})` : Prisma.empty}
       GROUP BY 1`);
     const byDay = new Map(rows.map((r) => [isoDay(r.day), Number(r.count)]));
     const days: { date: string; count: number }[] = [];
@@ -39,7 +39,7 @@ export class OverviewService {
       JOIN users u ON u.id = e.user_id
       WHERE e.org_id = ${orgId} AND u.deleted_at IS NULL
         AND e.created_at >= ${from} AND e.created_at < ${new Date(to.getTime() + DAY_MS)}
-        ${teamId ? Prisma.sql`AND u.team_id = ${teamId}` : Prisma.empty}`);
+        ${teamId ? Prisma.sql`AND EXISTS (SELECT 1 FROM team_members tm WHERE tm.user_id = u.id AND tm.team_id = ${teamId})` : Prisma.empty}`);
     return Number(rows[0]?.count ?? 0);
   }
 
@@ -52,12 +52,12 @@ export class OverviewService {
 
     const enrollmentWhere: Prisma.EnrollmentWhereInput = {
       course: { orgId, ...(query.courseId && { id: query.courseId }) },
-      user: { deletedAt: null, ...(query.teamId && { teamId: query.teamId }) },
+      user: { deletedAt: null, ...(query.teamId && { teamMemberships: { some: { teamId: query.teamId } } }) },
     };
     const [enrollments, courses, teams, dau, active, previousActive, eventCount] = await Promise.all([
       this.prisma.enrollment.findMany({
         where: enrollmentWhere,
-        select: { courseId: true, status: true, progressPct: true, user: { select: { teamId: true } } },
+        select: { courseId: true, status: true, progressPct: true, user: { select: { teamMemberships: { select: { teamId: true } } } } },
       }),
       this.prisma.course.findMany({
         where: { orgId, ...(query.courseId && { id: query.courseId }) },
@@ -65,7 +65,7 @@ export class OverviewService {
       }),
       this.prisma.team.findMany({
         where: { orgId },
-        include: { _count: { select: { members: { where: { deletedAt: null } } } } },
+        include: { _count: { select: { memberships: { where: { user: { deletedAt: null } } } } } },
         orderBy: { name: 'asc' },
       }),
       this.dailyActive(orgId, from, to, query.teamId),
@@ -96,8 +96,8 @@ export class OverviewService {
       .sort((a, b) => b.enrolledCount - a.enrolledCount || a.title.localeCompare(b.title));
 
     const teamRows = teams.map((t) => {
-      const mine = summarise(enrollments.filter((e) => e.user.teamId === t.id));
-      return { teamId: t.id, name: t.name, learnerCount: t._count.members, completionRate: Math.round(mine.completed && mine.enrolled ? (mine.completed / mine.enrolled) * 100 : 0) };
+      const mine = summarise(enrollments.filter((e) => e.user.teamMemberships.some((m) => m.teamId === t.id)));
+      return { teamId: t.id, name: t.name, learnerCount: t._count.memberships, completionRate: Math.round(mine.completed && mine.enrolled ? (mine.completed / mine.enrolled) * 100 : 0) };
     });
 
     return {

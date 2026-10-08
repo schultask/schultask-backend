@@ -7,6 +7,7 @@ import { CurrentUser, CurrentUserPayload } from '../auth/current-user.decorator'
 import { AnalyticsService } from './analytics.service';
 import { RollupService } from './rollup.service';
 import { OverviewService } from './overview.service';
+import { NamedResultsService } from '../company/named-results.service';
 import { OverviewQueryDto } from './dto/overview-query.dto';
 
 type AbilityRequest = { ability: AppAbility };
@@ -18,6 +19,7 @@ export class AnalyticsController {
     private readonly analytics: AnalyticsService,
     private readonly rollup: RollupService,
     private readonly overview: OverviewService,
+    private readonly named: NamedResultsService,
   ) {}
 
   @Get('org-overview')
@@ -44,7 +46,9 @@ export class AnalyticsController {
   // assignments, not a gamification feature. See AnalyticsService.needsAttention.
   @Get('needs-attention')
   @CheckAbility('view_org', 'Analytics')
-  needsAttention(@CurrentUser() user: CurrentUserPayload, @Query('limit', new ParseIntPipe({ optional: true })) limit?: number) {
+  async needsAttention(@CurrentUser() user: CurrentUserPayload, @Query('limit', new ParseIntPipe({ optional: true })) limit?: number) {
+    // A list of named people is a named result (FA3.2.5).
+    if (!(await this.named.canSee(user.id, user.orgId))) return [];
     return this.analytics.needsAttention(user.orgId, Math.min(Math.max(limit ?? 10, 1), 50));
   }
 

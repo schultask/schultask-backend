@@ -1,10 +1,11 @@
-import { Body, Controller, Get, HttpCode, Param, Patch, Post, Res, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, ParseIntPipe, Patch, Post, Query, Res, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import type { Response } from 'express';
 import { CurrentUser, CurrentUserPayload } from '../auth/current-user.decorator';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { AbilityGuard } from '../casl/ability.guard';
 import { CheckAbility } from '../casl/check-ability.decorator';
+import { AuditService } from '../audit/audit.service';
 import { BillingService } from './billing.service';
 import { CompanyService } from './company.service';
 import { SeatRequestDto } from './dto/seat-request.dto';
@@ -17,6 +18,7 @@ export class CompanyController {
   constructor(
     private readonly company: CompanyService,
     private readonly billing: BillingService,
+    private readonly audit: AuditService,
   ) {}
 
   @Get('company')
@@ -68,6 +70,19 @@ export class CompanyController {
   @CheckAbility('update', 'Company')
   updatePrivacy(@CurrentUser() user: CurrentUserPayload, @Body() dto: UpdatePrivacyDto) {
     return this.company.updatePrivacy(user.orgId, dto);
+  }
+
+  // Public, no login: which providers process the data and where.
+  @Get('subprocessors')
+  subprocessors() {
+    return this.company.subprocessors();
+  }
+
+  @Get('company/audit-log')
+  @UseGuards(JwtAuthGuard, AbilityGuard)
+  @CheckAbility('update', 'Company')
+  auditLog(@CurrentUser() user: CurrentUserPayload, @Query('page', new ParseIntPipe({ optional: true })) page?: number) {
+    return this.audit.list(user.orgId, Math.max(page ?? 1, 1));
   }
 
   @Get('company/ai-drafts-log')

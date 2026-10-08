@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Param, Patch, Post, Put, Req, Res, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpStatus, Param, Patch, Post, Put, Req, Res, UseGuards } from '@nestjs/common';
 import { Response } from 'express';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { AbilityGuard } from '../casl/ability.guard';
@@ -6,6 +6,8 @@ import { CheckAbility } from '../casl/check-ability.decorator';
 import { AppAbility } from '../casl/casl-ability.factory';
 import { CurrentUser, CurrentUserPayload } from '../auth/current-user.decorator';
 import { AssignmentsService } from './assignments.service';
+import { NamedResultsService } from '../company/named-results.service';
+import { apiError } from '../common/api-error';
 import { UpdateProgressDto } from './dto/update-progress.dto';
 import { SubmitQuizDto } from './dto/submit-quiz.dto';
 import { AnswerQuestionDto } from './dto/answer-question.dto';
@@ -16,7 +18,10 @@ type AbilityRequest = { ability: AppAbility };
 @Controller()
 @UseGuards(JwtAuthGuard, AbilityGuard)
 export class EnrollmentsController {
-  constructor(private readonly assignments: AssignmentsService) {}
+  constructor(
+    private readonly assignments: AssignmentsService,
+    private readonly named: NamedResultsService,
+  ) {}
 
   // Self-scoped by ownership, same as /assignments/me — no CASL check,
   // since Enrollment carries no org_id to condition on and a learner's own
@@ -107,7 +112,10 @@ export class EnrollmentsController {
   // course through CASL (see AssignmentsService.findEnrollmentsForCourse).
   @Get('courses/:courseId/enrollments')
   @CheckAbility('read', 'Course')
-  findForCourse(@Req() req: AbilityRequest, @Param('courseId') courseId: string) {
+  async findForCourse(@Req() req: AbilityRequest, @CurrentUser() user: CurrentUserPayload, @Param('courseId') courseId: string) {
+    if (!(await this.named.canSee(user.id, user.orgId))) {
+      throw apiError(HttpStatus.FORBIDDEN, 'named_results_restricted', 'Named results are for admins.');
+    }
     return this.assignments.findEnrollmentsForCourse(req.ability, courseId);
   }
 }

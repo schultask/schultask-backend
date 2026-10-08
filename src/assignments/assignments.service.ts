@@ -65,13 +65,14 @@ export class AssignmentsService {
       throw new BadRequestException('Pick at least one person or team');
     }
 
-    const [people, teams] = await Promise.all([
+    const [people, teamRows] = await Promise.all([
       this.prisma.user.findMany({ where: { id: { in: personIds }, orgId, deletedAt: null }, select: { id: true, name: true } }),
-      this.prisma.team.findMany({ where: { id: { in: teamIds }, orgId }, include: { members: { where: { deletedAt: null }, select: { id: true } } } }),
+      this.prisma.team.findMany({ where: { id: { in: teamIds }, orgId }, include: { memberships: { where: { user: { deletedAt: null } }, select: { userId: true } } } }),
     ]);
     if (people.length !== personIds.length) {
       throw new BadRequestException('One or more target users are invalid for this organization');
     }
+    const teams = teamRows.map((t) => ({ name: t.name, members: t.memberships.map((m) => ({ id: m.userId })) }));
     if (teams.length !== teamIds.length) {
       throw new BadRequestException('One or more target teams are invalid for this organization');
     }

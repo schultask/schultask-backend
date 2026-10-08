@@ -1,5 +1,6 @@
-import { ConflictException, Injectable } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { AuditService } from '../audit/audit.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateTeamDto } from './dto/create-team.dto';
 import { ListUsersDto } from './dto/list-users.dto';
@@ -15,15 +16,18 @@ const highestRole = (names: string[]): Role => ROLE_ORDER.find((r) => names.incl
 // results: "your admin sees progress, never your answers".
 @Injectable()
 export class PeopleService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly audit: AuditService,
+  ) {}
 
   async teams(orgId: string) {
     const teams = await this.prisma.team.findMany({
       where: { orgId },
       orderBy: { name: 'asc' },
-      include: { _count: { select: { members: { where: { deletedAt: null } } } } },
+      include: { _count: { select: { memberships: { where: { user: { deletedAt: null } } } } } },
     });
-    return teams.map((t) => ({ id: t.id, name: t.name, memberCount: t._count.members }));
+    return teams.map((t) => ({ id: t.id, name: t.name, memberCount: t._count.memberships }));
   }
 
   async createTeam(orgId: string, dto: CreateTeamDto) {
@@ -40,7 +44,7 @@ export class PeopleService {
   }
 
   // Active people first (by name), then pending invites, paged as one list.
-  async list(orgId: string, query: ListUsersDto) {
+  async list(orgId: string, query: ListUsersDto, namedResults: boolean) {
     const page = query.page ?? 1;
     const q = query.q?.trim();
     const offset = (page - 1) * PAGE_SIZE;
@@ -48,7 +52,7 @@ export class PeopleService {
     const userWhere: Prisma.UserWhereInput = {
       orgId,
       deletedAt: null,
-      ...(query.teamId && { teamId: query.teamId }),
+      ...(query.teamId && { teamMemberships: { some: { teamId: query.teamId } } }),
       ...(query.role && { userRoles: { some: { role: { name: query.role } } } }),
       ...(q && { OR: [{ name: { contains: q, mode: 'insensitive' } }, { email: { contains: q, mode: 'insensitive' } }] }),
     };
@@ -72,7 +76,7 @@ export class PeopleService {
       orderBy: { name: 'asc' },
       skip: Math.min(offset, userTotal),
       take: PAGE_SIZE,
-      select: { id: true, name: true, email: true, team: { select: { id: true, name: true } }, userRoles: { select: { role: { select: { name: true } } } } },
+      select: { id: true, name: true, email: true, teamMemberships: { select: { team: { select: { id: true, name: true } } }, orderBy: { team: { name: 'asc' } } }, userRoles: { select: { role: { select: { name: true } } } } },
     });
     const inviteSlots = PAGE_SIZE - users.length;
     const invites =
@@ -103,10 +107,11 @@ export class PeopleService {
           name: u.name,
           email: u.email,
           role: highestRole(u.userRoles.map((ur) => ur.role.name)),
-          team: u.team,
+          team: u.teamMemberships[0]?.team ?? null, // the person's first team by name; all teams: GET /users/:id/teams
           assignedCount: assigned.get(u.id) ?? 0,
-          avgProgressPct: progress.get(u.id) == null ? null : Math.round(progress.get(u.id)!),
-          lastActiveAt: lastActive.get(u.id)?.toISOString() ?? null,
+          // Individual results are for people allowed to see named results (FA3.2.5).
+          avgProgressPct: !namedResults || progress.get(u.id) == null ? null : Math.round(progress.get(u.id)!),
+          lastActiveAt: namedResults ? (lastActive.get(u.id)?.toISOString() ?? null) : null,
           status: 'active' as const,
         })),
         ...invites.map((i) => ({
@@ -126,5 +131,30 @@ export class PeopleService {
       pageSize: PAGE_SIZE,
       teamsTotal,
     };
+  }
+
+  // All teams of one person (a person can be in several).
+  async teamsOf(orgId: string, userId: string) {
+    const user = await this.prisma.user.findFirst({ where: { id: userId, orgId, deletedAt: null }, select: { id: true } });
+    if (!user) throw new NotFoundException('User not found');
+    const rows = await this.prisma.teamMember.findMany({ where: { userId }, include: { team: true }, orderBy: { team: { name: 'asc' } } });
+    return rows.map((r) => ({ id: r.team.id, name: r.team.name }));
+  }
+
+  // Replaces the person's teams with exactly these.
+  async setTeams(orgId: string, actorId: string, userId: string, teamIds: string[]) {
+    const ids = [...new Set(teamIds)];
+    const [user, known] = await Promise.all([
+      this.prisma.user.findFirst({ where: { id: userId, orgId, deletedAt: null }, select: { id: true } }),
+      this.prisma.team.count({ where: { id: { in: ids }, orgId } }),
+    ]);
+    if (!user) throw new NotFoundException('User not found');
+    if (known !== ids.length) throw new BadRequestException('One or more teams are invalid for this organization');
+    await this.prisma.$transaction([
+      this.prisma.teamMember.deleteMany({ where: { userId } }),
+      this.prisma.teamMember.createMany({ data: ids.map((teamId) => ({ teamId, userId })) }),
+    ]);
+    await this.audit.log({ orgId, userId: actorId, action: 'user.teams_changed', objectType: 'user', objectId: userId, details: { teamIds: ids } });
+    return this.teamsOf(orgId, userId);
   }
 }

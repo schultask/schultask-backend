@@ -3,6 +3,7 @@ import { accessibleBy } from '@casl/prisma';
 import { CourseStatus, Prisma } from '@prisma/client';
 import { randomUUID } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
+import { AuditService } from '../audit/audit.service';
 import { StorageService } from '../storage/storage.service';
 import { AppAbility } from '../casl/casl-ability.factory';
 import { CreateCourseDto } from './dto/create-course.dto';
@@ -15,6 +16,7 @@ import { CreateBlockDto } from './dto/create-block.dto';
 import { UpdateBlockDto } from './dto/update-block.dto';
 import { ReorderDto } from './dto/reorder.dto';
 
+type Actor = { id: string; orgId: string };
 export type CourseAction = 'read' | 'update' | 'delete' | 'publish';
 
 @Injectable()
@@ -22,6 +24,7 @@ export class CoursesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly storage: StorageService,
+    private readonly audit: AuditService,
   ) {}
 
   // Every course-scoped route (course itself, or a module/lesson/assignment
@@ -66,20 +69,29 @@ export class CoursesService {
     return { ...course, modules };
   }
 
-  async update(ability: AppAbility, id: string, dto: UpdateCourseDto) {
-    await this.findCourseOrThrow(ability, id, 'update');
-    return this.prisma.course.update({ where: { id }, data: dto });
+  async update(ability: AppAbility, actor: Actor, id: string, dto: UpdateCourseDto) {
+    const course = await this.findCourseOrThrow(ability, id, 'update');
+    const updated = await this.prisma.course.update({ where: { id }, data: dto });
+    if (course.status === 'published') await this.auditCourse(actor, 'course.updated', id, { fields: Object.keys(dto) });
+    return updated;
   }
 
-  async remove(ability: AppAbility, id: string) {
+  async remove(ability: AppAbility, actor: Actor, id: string) {
     const course = await this.findCourseOrThrow(ability, id, 'delete');
     if (course.thumbnailKey) await this.storage.deleteObject(course.thumbnailKey);
     await this.prisma.course.delete({ where: { id } });
+    if (course.status === 'published') await this.auditCourse(actor, 'course.deleted', id, { title: course.title });
   }
 
-  async publish(ability: AppAbility, id: string) {
+  async publish(ability: AppAbility, actor: Actor, id: string) {
     await this.findCourseOrThrow(ability, id, 'publish');
-    return this.prisma.course.update({ where: { id }, data: { status: CourseStatus.published, publishedAt: new Date() } });
+    const published = await this.prisma.course.update({ where: { id }, data: { status: CourseStatus.published, publishedAt: new Date() } });
+    await this.auditCourse(actor, 'course.published', id);
+    return published;
+  }
+
+  private auditCourse(actor: Actor, action: string, courseId: string, details?: Prisma.InputJsonValue) {
+    return this.audit.log({ orgId: actor.orgId, userId: actor.id, action, objectType: 'course', objectId: courseId, details });
   }
 
   async setThumbnail(ability: AppAbility, id: string, file: Express.Multer.File) {

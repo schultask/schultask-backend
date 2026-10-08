@@ -1,13 +1,17 @@
 import { ConflictException, Injectable, InternalServerErrorException } from '@nestjs/common';
 import * as bcrypt from 'bcrypt';
 import { PrismaService } from '../prisma/prisma.service';
+import { AuditService } from '../audit/audit.service';
 import { InviteUserDto } from './dto/invite-user.dto';
 
 @Injectable()
 export class UsersService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly audit: AuditService,
+  ) {}
 
-  async invite(orgId: string, dto: InviteUserDto) {
+  async invite(orgId: string, actorId: string, dto: InviteUserDto) {
     const existing = await this.prisma.user.findFirst({ where: { email: dto.email } });
     if (existing) throw new ConflictException('Email already in use');
 
@@ -28,6 +32,7 @@ export class UsersService {
       return created;
     });
 
+    await this.audit.log({ orgId, userId: actorId, action: 'user.created', objectType: 'user', objectId: user.id, details: { role: dto.role } });
     const { passwordHash: _passwordHash, ...rest } = user;
     return rest;
   }

@@ -8,6 +8,7 @@ import { apiError } from '../common/api-error';
 import { MailService } from '../mail/mail.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { REDIS_CLIENT } from '../redis/redis.module';
+import { AuditService } from '../audit/audit.service';
 import { StorageService } from '../storage/storage.service';
 import { ExportReportDto } from './dto/export-report.dto';
 
@@ -27,6 +28,7 @@ export class ReportsService {
     private readonly prisma: PrismaService,
     private readonly storage: StorageService,
     private readonly mail: MailService,
+    private readonly audit: AuditService,
     private readonly config: ConfigService,
     @Inject(REDIS_CLIENT) private readonly redis: Redis,
   ) {}
@@ -42,11 +44,11 @@ export class ReportsService {
     return 'Learner ' + createHmac('sha256', this.config.getOrThrow<string>('JWT_SECRET')).update(`${orgId}:${userId}`).digest('hex').slice(0, 6).toUpperCase();
   }
 
-  async export(orgId: string, requester: { id: string; email?: string }, isAdmin: boolean, dto: ExportReportDto) {
+  async export(orgId: string, requester: { id: string; email?: string }, allowRealNames: boolean, dto: ExportReportDto) {
     if (!dto.pseudonymise) {
-      if (!isAdmin) throw apiError(HttpStatus.FORBIDDEN, 'audit_role_required', 'Only an admin can export real names.');
-      await this.prisma.auditLog.create({
-        data: { orgId, userId: requester.id, action: 'report_export_real_names', details: { type: dto.type, period: dto.period, teamId: dto.teamId ?? null, courseId: dto.courseId ?? null } },
+      if (!allowRealNames) throw apiError(HttpStatus.FORBIDDEN, 'audit_role_required', 'Real names are only for people allowed to see named results.');
+      await this.audit.log({
+        orgId, userId: requester.id, action: 'report.exported_real_names', objectType: 'report', details: { type: dto.type, period: dto.period, teamId: dto.teamId ?? null, courseId: dto.courseId ?? null },
       });
     }
 
@@ -97,7 +99,7 @@ export class ReportsService {
           orgId,
           ...(sinceDate && { completedAt: { gte: sinceDate } }),
           ...(dto.courseId && { courseId: dto.courseId }),
-          ...(dto.teamId && { user: { teamId: dto.teamId } }),
+          ...(dto.teamId && { user: { teamMemberships: { some: { teamId: dto.teamId } } } }),
         },
         orderBy: { completedAt: 'desc' },
         take: MAX_ROWS,
@@ -118,7 +120,7 @@ export class ReportsService {
 
     const enrollmentWhere: Prisma.EnrollmentWhereInput = {
       course: { orgId, ...(dto.courseId && { id: dto.courseId }) },
-      user: { deletedAt: null, ...(dto.teamId && { teamId: dto.teamId }) },
+      user: { deletedAt: null, ...(dto.teamId && { teamMemberships: { some: { teamId: dto.teamId } } }) },
       ...(sinceDate && { OR: [{ startedAt: { gte: sinceDate } }, { completedAt: { gte: sinceDate } }] }),
     };
 
@@ -146,7 +148,7 @@ export class ReportsService {
 
     const enrollments = await this.prisma.enrollment.findMany({
       where: enrollmentWhere,
-      include: { user: { select: { id: true, name: true, email: true, team: { select: { name: true } } } }, course: { select: { title: true } } },
+      include: { user: { select: { id: true, name: true, email: true, teamMemberships: { select: { team: { select: { name: true } } } } } }, course: { select: { title: true } } },
       orderBy: [{ course: { title: 'asc' } }, { user: { name: 'asc' } }],
       take: MAX_ROWS,
     });
@@ -163,7 +165,7 @@ export class ReportsService {
       rows: enrollments.map((e) => [
         dto.pseudonymise ? this.pseudonym(orgId, e.userId) : e.user.name,
         dto.pseudonymise ? '' : e.user.email,
-        e.user.team?.name ?? '',
+        e.user.teamMemberships.map((m) => m.team.name).sort().join(', '),
         e.course.title,
         e.status,
         e.progressPct,

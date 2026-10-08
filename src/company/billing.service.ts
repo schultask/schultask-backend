@@ -43,7 +43,7 @@ export class BillingService {
     return {
       plan: {
         name: org.planName === 'Business' ? ('Business' as const) : ('Team' as const),
-        seats: org.seatLimit,
+        seats: org.seatLimit ?? seatsUsed, // no limit is enforced: show what is in use
         seatsUsed,
         billing: org.billingInterval === 'monthly' ? ('monthly' as const) : ('yearly' as const),
         renewsOn: isoDay(org.renewsOn),
@@ -74,7 +74,7 @@ export class BillingService {
     const org = await this.ownedOrg(userId, orgId);
     await this.prisma.seatRequest.create({ data: { orgId, requestedBy: userId, seats: dto.seats, note: dto.note } });
     const support = this.config.get<string>('SUPPORT_EMAIL');
-    const text = `${org.name} asks for ${dto.seats} more seats (now ${org.seatLimit}).${dto.note ? `\n\nNote: ${dto.note}` : ''}`;
+    const text = `${org.name} asks for ${dto.seats} more seats (now ${org.seatLimit ?? 'no limit set'}).${dto.note ? `\n\nNote: ${dto.note}` : ''}`;
     if (support) await this.mail.send({ to: support, subject: `Seat request: ${org.name}`, text });
     else this.logger.warn(`SUPPORT_EMAIL is not set. Seat request: ${text}`);
     return { status: 'requested' as const, confirmationWithin: '1_working_day' as const };

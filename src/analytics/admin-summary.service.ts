@@ -55,7 +55,7 @@ export class AdminSummaryService {
     await this.prisma.organization.update({ where: { id: orgId }, data: { onboardingSkipped: true } });
   }
 
-  async summary(orgId: string) {
+  async summary(orgId: string, namedResults: boolean) {
     const today = startOfToday();
     const quarterStart = new Date(Date.UTC(today.getUTCFullYear(), Math.floor(today.getUTCMonth() / 3) * 3, 1));
     const quarterEnd = new Date(Date.UTC(today.getUTCFullYear(), Math.floor(today.getUTCMonth() / 3) * 3 + 3, 1));
@@ -114,7 +114,7 @@ export class AdminSummaryService {
         newOverdue,
         newPublishedCourses: newlyPublished,
       },
-      recentActivity: await this.recentActivity(orgId, today, monthAgo),
+      recentActivity: (await this.recentActivity(orgId, today, monthAgo)).map((item) => (namedResults ? item : { ...item, actorName: null })),
       onboarding: onboarding.steps.every((s) => s.done) ? null : onboarding,
     };
   }

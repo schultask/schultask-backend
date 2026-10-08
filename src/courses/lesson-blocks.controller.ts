@@ -1,3 +1,4 @@
+import { PublishedCourseAuditInterceptor } from '../audit/published-course-audit.interceptor';
 import {
   BadRequestException,
   Body,
@@ -36,6 +37,7 @@ const MAX_BLOCK_MEDIA_BYTES = 25 * 1024 * 1024;
 // course -> ability, same pattern LessonsController uses.
 @Controller('modules/:moduleId/lessons/:lessonId/blocks')
 @UseGuards(JwtAuthGuard, AbilityGuard)
+@UseInterceptors(PublishedCourseAuditInterceptor)
 export class LessonBlocksController {
   constructor(private readonly courses: CoursesService) {}
 

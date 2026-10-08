@@ -41,4 +41,9 @@ export class UpdatePrivacyDto {
   @IsOptional()
   @IsBoolean()
   publicCertificateVerification?: boolean;
+
+  // Managers see results of named people (default off: totals only).
+  @IsOptional()
+  @IsBoolean()
+  namedResultsForManagers?: boolean;
 }

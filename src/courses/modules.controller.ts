@@ -1,4 +1,5 @@
-import { Body, Controller, Delete, HttpCode, Param, Patch, Post, Req, UseGuards } from '@nestjs/common';
+import { PublishedCourseAuditInterceptor } from '../audit/published-course-audit.interceptor';
+import { Body, Controller, Delete, HttpCode, Param, Patch, Post, Req, UseGuards, UseInterceptors } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { AbilityGuard } from '../casl/ability.guard';
 import { CheckAbility } from '../casl/check-ability.decorator';
@@ -15,6 +16,7 @@ type AbilityRequest = { ability: AppAbility };
 // org scoping (see the comment on Module in schema.prisma).
 @Controller('courses/:courseId/modules')
 @UseGuards(JwtAuthGuard, AbilityGuard)
+@UseInterceptors(PublishedCourseAuditInterceptor)
 export class ModulesController {
   constructor(private readonly courses: CoursesService) {}
 

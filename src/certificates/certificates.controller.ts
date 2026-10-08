@@ -6,7 +6,7 @@ import type { Request, Response } from 'express';
 import type Redis from 'ioredis';
 import { CurrentUser, CurrentUserPayload } from '../auth/current-user.decorator';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
-import { CaslAbilityFactory } from '../casl/casl-ability.factory';
+import { NamedResultsService } from '../company/named-results.service';
 import { rateLimit } from '../common/rate-limit';
 import { REDIS_CLIENT } from '../redis/redis.module';
 import { renderCertificatePdf } from './certificate-pdf';
@@ -17,7 +17,7 @@ import { ShareCertificateDto } from './dto/share-certificate.dto';
 export class CertificatesController {
   constructor(
     private readonly certificates: CertificatesService,
-    private readonly abilities: CaslAbilityFactory,
+    private readonly named: NamedResultsService,
     private readonly jwt: JwtService,
     private readonly config: ConfigService,
     @Inject(REDIS_CLIENT) private readonly redis: Redis,
@@ -75,7 +75,6 @@ export class CertificatesController {
   }
 
   private async viewable(user: CurrentUserPayload, id: string) {
-    const ability = await this.abilities.createForUser(user.id);
-    return this.certificates.findForViewer(id, user, ability.can('read', 'User'));
+    return this.certificates.findForViewer(id, user, await this.named.canSee(user.id, user.orgId));
   }
 }

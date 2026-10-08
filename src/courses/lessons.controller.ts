@@ -1,4 +1,5 @@
-import { Body, Controller, Delete, HttpCode, Param, Patch, Post, Req, UseGuards } from '@nestjs/common';
+import { PublishedCourseAuditInterceptor } from '../audit/published-course-audit.interceptor';
+import { Body, Controller, Delete, HttpCode, Param, Patch, Post, Req, UseGuards, UseInterceptors } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { AbilityGuard } from '../casl/ability.guard';
 import { CheckAbility } from '../casl/check-ability.decorator';
@@ -16,6 +17,7 @@ type AbilityRequest = { ability: AppAbility };
 // controller only manages the lesson as a title/container.
 @Controller('modules/:moduleId/lessons')
 @UseGuards(JwtAuthGuard, AbilityGuard)
+@UseInterceptors(PublishedCourseAuditInterceptor)
 export class LessonsController {
   constructor(private readonly courses: CoursesService) {}
 
