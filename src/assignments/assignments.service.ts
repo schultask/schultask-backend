@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { accessibleBy } from '@casl/prisma';
-import { EnrollmentStatus } from '@prisma/client';
+import { EnrollmentStatus, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { CoursesService } from '../courses/courses.service';
 import { StorageService } from '../storage/storage.service';
@@ -8,29 +8,16 @@ import { AppAbility } from '../casl/casl-ability.factory';
 import { CreateAssignmentDto } from './dto/create-assignment.dto';
 import { UpdateProgressDto } from './dto/update-progress.dto';
 import { SubmitQuizDto } from './dto/submit-quiz.dto';
-
-type QuizOption = { id: string; text: string };
-// `type` defaults to "single" when absent — pre-existing quiz data (written
-// before multi-select support existed) has no `type` field and must keep
-// scoring exactly as it did before. "multiple" questions carry
-// correctOptionIds instead of correctOptionId.
-type QuizQuestion = {
-  id: string;
-  prompt: string;
-  options: QuizOption[];
-  type?: 'single' | 'multiple';
-  correctOptionId?: string;
-  correctOptionIds?: string[];
-};
-type QuizContent = { questions: QuizQuestion[]; passingScorePct?: number };
-
-function isQuizContent(value: unknown): value is QuizContent {
-  return (
-    !!value &&
-    typeof value === 'object' &&
-    Array.isArray((value as { questions?: unknown }).questions)
-  );
-}
+import { AnswerQuestionDto } from './dto/answer-question.dto';
+import {
+  certificateInfo,
+  courseCard,
+  CourseTree,
+  isQuizContent,
+  learnerProgress,
+  QuizQuestion,
+  toIsoDate,
+} from './learner-course';
 
 // "multiple" questions score correct only if the submitted set is exactly
 // the correct set — no partial credit, so a learner can't game a 4-option
@@ -44,6 +31,10 @@ function isQuestionCorrect(question: QuizQuestion, answer: string | string[] | u
     return given.size === correct.size && [...given].every((id) => correct.has(id));
   }
   return typeof answer === 'string' && answer === question.correctOptionId;
+}
+
+function correctOptionIds(question: QuizQuestion): string[] {
+  return question.type === 'multiple' ? (question.correctOptionIds ?? []) : question.correctOptionId ? [question.correctOptionId] : [];
 }
 
 @Injectable()
@@ -127,11 +118,97 @@ export class AssignmentsService {
     });
   }
 
+  private readonly courseInclude = {
+    modules: {
+      orderBy: { sortOrder: 'asc' },
+      include: {
+        lessons: {
+          orderBy: { sortOrder: 'asc' },
+          include: { blocks: { orderBy: { sortOrder: 'asc' } } },
+        },
+      },
+    },
+  } satisfies Prisma.CourseInclude;
+
+  // Lessons the learner finished (from the lesson_completed events the player
+  // emits) and how many times they submitted each quiz block, for the given
+  // courses. One query each, whatever the number of courses.
+  private async learnerActivity(userId: string, courses: CourseTree[]) {
+    const lessonIds = courses.flatMap((c) => c.modules.flatMap((m) => m.lessons.map((l) => l.id)));
+    const blockIds = courses.flatMap((c) =>
+      c.modules.flatMap((m) => m.lessons.flatMap((l) => l.blocks.filter((b) => b.type === 'quiz').map((b) => b.id))),
+    );
+    const [completedRows, attemptRows] = await Promise.all([
+      this.prisma.learningEvent.findMany({
+        where: { userId, verb: 'lesson_completed', objectType: 'lesson', objectId: { in: lessonIds } },
+        distinct: ['objectId'],
+        select: { objectId: true },
+      }),
+      this.prisma.learningEvent.groupBy({
+        by: ['objectId'],
+        where: { userId, verb: 'quiz_submitted', objectId: { in: blockIds } },
+        _count: { _all: true },
+      }),
+    ]);
+    return {
+      completed: new Set(completedRows.map((r) => r.objectId)),
+      attempts: new Map(attemptRows.map((r) => [r.objectId, r._count._all])),
+    };
+  }
+
+  // Due date and assigner come from the assignments that target this learner
+  // (earliest due date wins; the newest assignment names the assigner). A
+  // course with no assignment was chosen by the learner: required = false.
+  private async assignmentInfo(userId: string, courseIds: string[]) {
+    const targets = await this.prisma.assignmentTarget.findMany({
+      where: { userId, assignment: { courseId: { in: courseIds } } },
+      include: { assignment: { include: { creator: { select: { id: true, name: true } } } } },
+    });
+    const byCourse = new Map<string, { dueDate: Date | null; assignedBy: { id: string; name: string }; newest: Date }>();
+    for (const { assignment } of targets) {
+      const known = byCourse.get(assignment.courseId);
+      const dueDate =
+        known?.dueDate && assignment.dueDate
+          ? (known.dueDate < assignment.dueDate ? known.dueDate : assignment.dueDate)
+          : (known?.dueDate ?? assignment.dueDate);
+      const newer = !known || assignment.createdAt > known.newest;
+      byCourse.set(assignment.courseId, {
+        dueDate,
+        assignedBy: newer ? assignment.creator : known.assignedBy,
+        newest: newer ? assignment.createdAt : known.newest,
+      });
+    }
+    return byCourse;
+  }
+
   async findMyEnrollments(userId: string) {
-    return this.prisma.enrollment.findMany({
+    const enrollments = await this.prisma.enrollment.findMany({
       where: { userId },
-      include: { course: true },
+      include: { course: { include: this.courseInclude } },
       orderBy: { startedAt: 'desc' },
+    });
+    const courses = enrollments.map((e) => e.course);
+    const [activity, assigned] = await Promise.all([
+      this.learnerActivity(userId, courses),
+      this.assignmentInfo(userId, courses.map((c) => c.id)),
+    ]);
+
+    return enrollments.map(({ course, ...enrollment }) => {
+      const progress = learnerProgress(course, activity.completed, enrollment.status !== 'not_started', activity.attempts);
+      const assignment = assigned.get(course.id);
+      const { modules: _modules, ...courseRow } = course;
+      return {
+        ...enrollment,
+        course: { ...courseRow, ...courseCard(course) },
+        dueDate: toIsoDate(assignment?.dueDate ?? null),
+        assignedBy: assignment?.assignedBy ?? null,
+        completedLessonCount: progress.completedLessonCount,
+        nextLesson: progress.nextLesson,
+        modules: progress.modules,
+        certificateId: null,
+        required: !!assignment,
+        certificateValidUntil: null,
+      };
     });
   }
 
@@ -144,35 +221,31 @@ export class AssignmentsService {
   async findEnrollmentCourse(userId: string, enrollmentId: string) {
     const enrollment = await this.prisma.enrollment.findFirst({
       where: { id: enrollmentId, userId },
-      include: {
-        course: {
-          include: {
-            modules: {
-              orderBy: { sortOrder: 'asc' },
-              include: {
-                lessons: {
-                  orderBy: { sortOrder: 'asc' },
-                  include: { blocks: { orderBy: { sortOrder: 'asc' } } },
-                },
-              },
-            },
-          },
-        },
-      },
+      include: { course: { include: this.courseInclude } },
     });
     if (!enrollment) throw new NotFoundException('Enrollment not found');
+    const course = enrollment.course;
+
+    const [activity, assigned, author] = await Promise.all([
+      this.learnerActivity(userId, [course]),
+      this.assignmentInfo(userId, [course.id]),
+      this.prisma.user.findUniqueOrThrow({ where: { id: course.createdBy }, select: { id: true, name: true } }),
+    ]);
+    const progress = learnerProgress(course, activity.completed, enrollment.status !== 'not_started', activity.attempts);
+    const assignment = assigned.get(course.id);
 
     // The answer key (correctOptionId) must never reach the learner's browser
     // before they submit — this is the one path a plain <img src>-style network
     // inspection could otherwise read it from. Every quiz *block* (a lesson can
     // hold more than one) gets its correct answers stripped, not just quiz
-    // lessons as a whole. GET /courses/:id (admin) is untouched; admins need
-    // to see and edit correct answers.
+    // lessons as a whole. The explanation and topic are also withheld until the
+    // learner answers (quiz-answer / quiz-submit return them). GET /courses/:id
+    // (admin) is untouched; admins need to see and edit correct answers.
     return {
       ...enrollment,
       course: {
-        ...enrollment.course,
-        modules: enrollment.course.modules.map((module) => ({
+        ...course,
+        modules: course.modules.map((module) => ({
           ...module,
           lessons: module.lessons.map((lesson) => ({
             ...lesson,
@@ -194,6 +267,17 @@ export class AssignmentsService {
           })),
         })),
       },
+      dueDate: toIsoDate(assignment?.dueDate ?? null),
+      assignedBy: assignment?.assignedBy ?? null,
+      author,
+      category: course.category,
+      difficulty: course.difficulty,
+      languages: course.languages,
+      topicTags: course.topicTags,
+      learningOutcomes: course.learningOutcomes,
+      lessonMeta: progress.lessonMeta,
+      currentLessonId: progress.currentLessonId,
+      certificate: certificateInfo(course, enrollment.status === 'completed'),
     };
   }
 
@@ -221,17 +305,10 @@ export class AssignmentsService {
     return { stream, contentType };
   }
 
-  async submitQuiz(
-    userId: string,
-    orgId: string,
-    enrollmentId: string,
-    lessonId: string,
-    blockId: string,
-    dto: SubmitQuizDto,
-  ) {
-    const enrollment = await this.prisma.enrollment.findFirst({
-      where: { id: enrollmentId, userId },
-    });
+  // Shared by quiz-answer and quiz-submit: the learner's own enrollment, the
+  // block inside that enrollment's course, and its parsed quiz content.
+  private async findQuizBlock(userId: string, enrollmentId: string, lessonId: string, blockId: string) {
+    const enrollment = await this.prisma.enrollment.findFirst({ where: { id: enrollmentId, userId } });
     if (!enrollment) throw new NotFoundException('Enrollment not found');
 
     const block = await this.prisma.lessonBlock.findFirst({
@@ -242,16 +319,46 @@ export class AssignmentsService {
     if (!isQuizContent(block.contentJson) || block.contentJson.questions.length === 0) {
       throw new BadRequestException('This quiz has no questions');
     }
+    return { block, content: block.contentJson };
+  }
 
-    const questions = block.contentJson.questions;
+  // Per-question feedback right after the learner answers inside a knowledge
+  // check. Reveals that one question's answer by design.
+  async answerQuestion(userId: string, enrollmentId: string, lessonId: string, blockId: string, dto: AnswerQuestionDto) {
+    const { content } = await this.findQuizBlock(userId, enrollmentId, lessonId, blockId);
+    const question = content.questions.find((q) => q.id === dto.questionId);
+    if (!question) throw new NotFoundException('Question not found');
+    return {
+      questionId: question.id,
+      correct: isQuestionCorrect(question, dto.answer),
+      correctOptionIds: correctOptionIds(question),
+      explanation: question.explanation ?? '',
+    };
+  }
+
+  async submitQuiz(
+    userId: string,
+    orgId: string,
+    enrollmentId: string,
+    lessonId: string,
+    blockId: string,
+    dto: SubmitQuizDto,
+  ) {
+    const { content } = await this.findQuizBlock(userId, enrollmentId, lessonId, blockId);
+
+    const questions = content.questions;
     const correctCount = questions.filter((q) => isQuestionCorrect(q, dto.answers[q.id])).length;
     const totalCount = questions.length;
     const scorePct = Math.round((correctCount / totalCount) * 100);
     // No threshold set (the common case for existing quizzes) means "any
     // score passes" — matches the pre-existing behavior exactly rather than
     // silently failing every quiz written before passingScorePct existed.
-    const passingScorePct = block.contentJson.passingScorePct ?? 0;
-    const passed = scorePct >= passingScorePct;
+    const passMarkPct = content.passingScorePct ?? 0;
+    const passed = scorePct >= passMarkPct;
+    const attemptNumber =
+      (await this.prisma.learningEvent.count({
+        where: { userId, verb: 'quiz_submitted', objectId: blockId },
+      })) + 1;
 
     await this.prisma.learningEvent.create({
       data: {
@@ -260,11 +367,68 @@ export class AssignmentsService {
         verb: 'quiz_submitted',
         objectType: 'lesson_block',
         objectId: blockId,
-        result: { scorePct, correctCount, totalCount, passed },
+        result: { scorePct, correctCount, totalCount, passed, attemptNumber },
       },
     });
 
-    return { scorePct, correctCount, totalCount, passed };
+    const optionText = (q: QuizQuestion, ids: string[]) =>
+      ids.map((id) => q.options.find((o) => o.id === id)?.text).filter((t): t is string => !!t);
+    const topics = new Map<string, { correctCount: number; totalCount: number }>();
+    const toReview: { questionId: string; prompt: string; yourAnswerText: string[]; correctAnswerText: string[]; explanation: string }[] = [];
+    for (const q of questions) {
+      const correct = isQuestionCorrect(q, dto.answers[q.id]);
+      const topic = topics.get(q.topic ?? 'General') ?? { correctCount: 0, totalCount: 0 };
+      topic.totalCount++;
+      if (correct) topic.correctCount++;
+      topics.set(q.topic ?? 'General', topic);
+      if (!correct) {
+        const given = dto.answers[q.id];
+        toReview.push({
+          questionId: q.id,
+          prompt: q.prompt,
+          yourAnswerText: optionText(q, Array.isArray(given) ? given : given ? [given] : []),
+          correctAnswerText: optionText(q, correctOptionIds(q)),
+          explanation: q.explanation ?? '',
+        });
+      }
+    }
+
+    return {
+      scorePct,
+      correctCount,
+      totalCount,
+      passed,
+      passMarkPct,
+      attemptNumber,
+      byTopic: [...topics].map(([topic, counts]) => ({ topic, ...counts })),
+      toReview,
+    };
+  }
+
+  private async findNoteLesson(userId: string, enrollmentId: string, lessonId: string) {
+    const enrollment = await this.prisma.enrollment.findFirst({ where: { id: enrollmentId, userId } });
+    if (!enrollment) throw new NotFoundException('Enrollment not found');
+    const lesson = await this.prisma.lesson.findFirst({
+      where: { id: lessonId, module: { courseId: enrollment.courseId } },
+      select: { id: true },
+    });
+    if (!lesson) throw new NotFoundException('Lesson not found');
+  }
+
+  async getNote(userId: string, enrollmentId: string, lessonId: string) {
+    await this.findNoteLesson(userId, enrollmentId, lessonId);
+    const note = await this.prisma.lessonNote.findUnique({ where: { userId_lessonId: { userId, lessonId } } });
+    return { body: note?.body ?? '', updatedAt: note?.updatedAt.toISOString() ?? null };
+  }
+
+  async putNote(userId: string, enrollmentId: string, lessonId: string, body: string) {
+    await this.findNoteLesson(userId, enrollmentId, lessonId);
+    const note = await this.prisma.lessonNote.upsert({
+      where: { userId_lessonId: { userId, lessonId } },
+      create: { userId, lessonId, body },
+      update: { body },
+    });
+    return { body: note.body, updatedAt: note.updatedAt.toISOString() };
   }
 
   async updateMyProgress(userId: string, enrollmentId: string, dto: UpdateProgressDto) {

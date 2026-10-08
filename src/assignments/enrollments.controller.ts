@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Patch, Post, Req, Res, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, Patch, Post, Put, Req, Res, UseGuards } from '@nestjs/common';
 import { Response } from 'express';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { AbilityGuard } from '../casl/ability.guard';
@@ -8,6 +8,8 @@ import { CurrentUser, CurrentUserPayload } from '../auth/current-user.decorator'
 import { AssignmentsService } from './assignments.service';
 import { UpdateProgressDto } from './dto/update-progress.dto';
 import { SubmitQuizDto } from './dto/submit-quiz.dto';
+import { AnswerQuestionDto } from './dto/answer-question.dto';
+import { PutNoteDto } from './dto/put-note.dto';
 
 type AbilityRequest = { ability: AppAbility };
 
@@ -63,6 +65,7 @@ export class EnrollmentsController {
   // lesson can hold more than one quiz block, so submission is scoped to
   // the specific block, not just the lesson.
   @Post('enrollments/:id/lessons/:lessonId/blocks/:blockId/quiz-submit')
+  @HttpCode(200)
   submitQuiz(
     @CurrentUser() user: CurrentUserPayload,
     @Param('id') id: string,
@@ -71,6 +74,33 @@ export class EnrollmentsController {
     @Body() dto: SubmitQuizDto,
   ) {
     return this.assignments.submitQuiz(user.id, user.orgId, id, lessonId, blockId, dto);
+  }
+
+  @Post('enrollments/:id/lessons/:lessonId/blocks/:blockId/quiz-answer')
+  @HttpCode(200)
+  answerQuestion(
+    @CurrentUser() user: CurrentUserPayload,
+    @Param('id') id: string,
+    @Param('lessonId') lessonId: string,
+    @Param('blockId') blockId: string,
+    @Body() dto: AnswerQuestionDto,
+  ) {
+    return this.assignments.answerQuestion(user.id, id, lessonId, blockId, dto);
+  }
+
+  @Get('enrollments/:id/lessons/:lessonId/note')
+  getNote(@CurrentUser() user: CurrentUserPayload, @Param('id') id: string, @Param('lessonId') lessonId: string) {
+    return this.assignments.getNote(user.id, id, lessonId);
+  }
+
+  @Put('enrollments/:id/lessons/:lessonId/note')
+  putNote(
+    @CurrentUser() user: CurrentUserPayload,
+    @Param('id') id: string,
+    @Param('lessonId') lessonId: string,
+    @Body() dto: PutNoteDto,
+  ) {
+    return this.assignments.putNote(user.id, id, lessonId, dto.body);
   }
 
   // Manager/admin view of a course's enrollments — scoped by resolving the
