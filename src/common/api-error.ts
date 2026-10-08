@@ -7,7 +7,9 @@ const STATUS_NAMES: Record<number, string> = {
   410: 'Gone',
   403: 'Forbidden',
   413: 'Payload Too Large',
+  415: 'Unsupported Media Type',
   422: 'Unprocessable Entity',
+  502: 'Bad Gateway',
   429: 'Too Many Requests',
 };
 

@@ -1,4 +1,5 @@
-import { Body, Controller, ForbiddenException, Get, HttpCode, NotFoundException, Param, Post, Req, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, ForbiddenException, Get, HttpCode, NotFoundException, Param, Post, Req, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
@@ -11,8 +12,11 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AI_OUTLINE_QUEUE } from './ai.constants';
 import { GenerateOutlineDto } from './dto/generate-outline.dto';
 import { ChatDto } from './dto/chat.dto';
+import { SuggestLessonDto } from './dto/suggest-lesson.dto';
+import { apiError } from '../common/api-error';
 import { GenerateOutlineJobData } from './ai-outline.processor';
 import { AiDraftService, DraftProgress } from './ai-draft.service';
+import { AiAttachmentsService, MAX_ATTACHMENT_BYTES } from './ai-attachments.service';
 import { OpenAiService } from './openai.service';
 
 type AbilityRequest = { ability: AppAbility };
@@ -26,12 +30,18 @@ export class AiController {
     private readonly openai: OpenAiService,
     private readonly prisma: PrismaService,
     private readonly drafts: AiDraftService,
+    private readonly attachments: AiAttachmentsService,
   ) {}
 
   // The company can switch AI drafting off (Data & privacy settings).
   private async assertDraftingEnabled(orgId: string) {
     const org = await this.prisma.organization.findUniqueOrThrow({ where: { id: orgId }, select: { aiDraftingEnabled: true } });
     if (!org.aiDraftingEnabled) throw new ForbiddenException('AI drafting is switched off for this company');
+  }
+
+  private async assertUploadsAllowed(orgId: string) {
+    const org = await this.prisma.organization.findUniqueOrThrow({ where: { id: orgId }, select: { aiUploadedDocumentsAllowed: true } });
+    if (!org.aiUploadedDocumentsAllowed) throw new ForbiddenException('Sending uploaded documents to the AI is switched off for this company');
   }
 
   // @CheckAbility populates req.ability (AbilityGuard is a no-op without a
@@ -65,6 +75,40 @@ export class AiController {
     await this.assertDraftingEnabled(user.orgId);
     const reply = await this.openai.chat(dto.messages);
     return { reply };
+  }
+
+  // The size check lives in the service (it answers with a code); the
+  // interceptor's limit is only a hard stop for much larger bodies.
+  @Post('attachments')
+  @CheckAbility('create', 'Course')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_ATTACHMENT_BYTES * 2 } }))
+  async addAttachment(@CurrentUser() user: CurrentUserPayload, @UploadedFile() file?: Express.Multer.File) {
+    if (!file) throw new BadRequestException('No file uploaded');
+    await this.assertDraftingEnabled(user.orgId);
+    await this.assertUploadsAllowed(user.orgId);
+    return this.attachments.add(user, file);
+  }
+
+  // Returns a proposal and writes nothing: the author applies it with the
+  // normal block update when they accept it.
+  @Post('lessons/:id/suggest')
+  @CheckAbility('update', 'Course')
+  async suggest(@Req() req: AbilityRequest, @CurrentUser() user: CurrentUserPayload, @Param('id') id: string, @Body() dto: SuggestLessonDto) {
+    await this.assertDraftingEnabled(user.orgId);
+    const lesson = await this.prisma.lesson.findFirst({
+      where: { id, module: { course: { orgId: user.orgId } } },
+      include: { module: { select: { courseId: true } }, blocks: { where: { type: 'text' }, orderBy: { sortOrder: 'asc' }, take: 1 } },
+    });
+    if (!lesson) throw new NotFoundException('Lesson not found');
+    await this.courses.findCourseOrThrow(req.ability, lesson.module.courseId, 'update');
+    const body = (lesson.blocks[0]?.contentJson as { body?: string } | null)?.body?.trim();
+    if (!body) throw new BadRequestException('This lesson has no text to work on');
+    try {
+      const suggestion = await this.openai.suggestLesson(dto.action, body);
+      return { action: dto.action, proposedBodyHtml: suggestion.bodyHtml, estimatedMinutes: suggestion.estimatedMinutes };
+    } catch {
+      throw apiError(502, 'ai_unavailable', 'The AI service did not answer. Try again.');
+    }
   }
 
   @Get('jobs/:id')

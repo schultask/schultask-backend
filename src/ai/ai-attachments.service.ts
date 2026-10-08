@@ -1,0 +1,52 @@
+import { Injectable } from '@nestjs/common';
+import { Cron } from '@nestjs/schedule';
+import { extractText, getDocumentProxy } from 'unpdf';
+import mammoth from 'mammoth';
+import { PrismaService } from '../prisma/prisma.service';
+import { apiError } from '../common/api-error';
+
+export const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
+const MAX_TEXT_CHARS = 200_000;
+
+type Kind = 'pdf' | 'docx' | 'text';
+const kindOf = (name: string): Kind | null => {
+  const ext = name.toLowerCase().split('.').pop();
+  if (ext === 'pdf') return 'pdf';
+  if (ext === 'docx') return 'docx';
+  return ext === 'txt' || ext === 'md' ? 'text' : null;
+};
+
+// Source material for an AI draft: the text is read out at upload and only
+// that is kept (the file itself is not stored).
+@Injectable()
+export class AiAttachmentsService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  async add(user: { id: string; orgId: string }, file: Express.Multer.File) {
+    if (file.size > MAX_ATTACHMENT_BYTES) throw apiError(413, 'upload_too_large', 'Too large. Maximum is 20 MB.');
+    const kind = kindOf(file.originalname);
+    if (!kind) throw apiError(415, 'unsupported_file', 'Use a PDF, DOCX, TXT or Markdown file.');
+
+    const text = (await this.read(kind, file.buffer)).trim().slice(0, MAX_TEXT_CHARS);
+    if (!text) throw apiError(422, 'unreadable_file', 'No text found in this file.');
+    const row = await this.prisma.aiAttachment.create({ data: { orgId: user.orgId, userId: user.id, filename: file.originalname.slice(0, 200), text } });
+    return { id: row.id };
+  }
+
+  // A draft deletes its files when it ends; this catches the ones never used.
+  @Cron('0 4 * * *')
+  async deleteStale() {
+    await this.prisma.aiAttachment.deleteMany({ where: { createdAt: { lt: new Date(Date.now() - 24 * 60 * 60 * 1000) } } });
+  }
+
+  private async read(kind: Kind, buffer: Buffer): Promise<string> {
+    try {
+      if (kind === 'text') return buffer.toString('utf8');
+      if (kind === 'docx') return (await mammoth.extractRawText({ buffer })).value;
+      const pdf = await getDocumentProxy(new Uint8Array(buffer));
+      return (await extractText(pdf, { mergePages: true })).text;
+    } catch {
+      throw apiError(422, 'unreadable_file', 'This file could not be read. It may be damaged or protected.');
+    }
+  }
+}
