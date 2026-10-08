@@ -1,4 +1,4 @@
-import { Body, Controller, ForbiddenException, Get, NotFoundException, Param, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, ForbiddenException, Get, HttpCode, NotFoundException, Param, Post, Req, UseGuards } from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
@@ -11,7 +11,8 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AI_OUTLINE_QUEUE } from './ai.constants';
 import { GenerateOutlineDto } from './dto/generate-outline.dto';
 import { ChatDto } from './dto/chat.dto';
-import { GenerateOutlineJobData, GenerateOutlineJobResult } from './ai-outline.processor';
+import { GenerateOutlineJobData } from './ai-outline.processor';
+import { AiDraftService, DraftProgress } from './ai-draft.service';
 import { OpenAiService } from './openai.service';
 
 type AbilityRequest = { ability: AppAbility };
@@ -24,6 +25,7 @@ export class AiController {
     private readonly courses: CoursesService,
     private readonly openai: OpenAiService,
     private readonly prisma: PrismaService,
+    private readonly drafts: AiDraftService,
   ) {}
 
   // The company can switch AI drafting off (Data & privacy settings).
@@ -74,8 +76,32 @@ export class AiController {
     // the same pattern findCourseOrThrow uses for every other resource.
     if (!job || job.data.orgId !== user.orgId) throw new NotFoundException('Job not found');
 
-    const status = await job.getState();
-    const result = job.returnvalue as GenerateOutlineJobResult | undefined;
-    return { status, courseId: result?.courseId ?? null, error: job.failedReason ?? null };
+    const state = await job.getState();
+    const status = state === 'completed' || state === 'failed' || state === 'active' ? state : 'waiting';
+    // 'generate' jobs report a number (or nothing); 'draft' jobs report the studio progress object.
+    const progress = typeof job.progress === 'object' && job.progress !== null ? (job.progress as Partial<DraftProgress>) : {};
+    return {
+      status,
+      courseId: job.data.courseId,
+      error: job.failedReason ?? null,
+      progressPct: progress.progressPct ?? (status === 'completed' ? 100 : 0),
+      etaSeconds: progress.etaSeconds ?? null,
+      stages: progress.stages ?? [],
+      outline: progress.outline ?? [],
+    };
+  }
+
+  // A running draft stops between steps; one that has not started is removed.
+  // What was already written stays as a draft course.
+  @Post('jobs/:id/cancel')
+  @HttpCode(204)
+  @CheckAbility('create', 'Course')
+  async cancelJob(@CurrentUser() user: CurrentUserPayload, @Param('id') id: string) {
+    const job = await this.queue.getJob(id);
+    if (!job || job.data.orgId !== user.orgId) throw new NotFoundException('Job not found');
+    const state = await job.getState();
+    if (state === 'active') this.drafts.cancel(id);
+    else if (state === 'waiting' || state === 'delayed' || state === 'prioritized') await job.remove();
+    await this.prisma.course.updateMany({ where: { id: job.data.courseId, orgId: user.orgId, aiJobId: id }, data: { aiJobId: null } });
   }
 }

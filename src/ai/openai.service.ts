@@ -2,11 +2,36 @@ import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import OpenAI from 'openai';
 import { GenerateOutlineSectionDto } from './dto/generate-outline.dto';
+import { sanitizeLessonHtml } from './sanitize-html';
 
 export type GeneratedLesson = { title: string; body: string };
 export type GeneratedModule = { title: string; lessons: GeneratedLesson[] };
 export type GeneratedOutline = { modules: GeneratedModule[] };
 export type ChatMessage = { role: 'user' | 'assistant'; content: string };
+
+// What the studio's draft job tells the model about the course. It holds the
+// author's brief and attachments only, never anything about learners.
+export type DraftContext = {
+  brief: string;
+  audience: string;
+  language: 'de' | 'en';
+  tone: 'friendly' | 'formal' | 'neutral';
+  sourceText: string;
+};
+export type DraftOutline = { title: string; modules: { title: string; lessons: string[] }[] };
+export type WrittenLesson = { bodyHtml: string; estimatedMinutes: number };
+export type DraftQuestion = { prompt: string; options: string[]; correctIndex: number; explanation: string; topic: string };
+export type SuggestAction = 'shorten' | 'add_example' | 'simplify' | 'translate_de';
+
+const SOURCE_CHARS = 15000;
+const LANGUAGE_NAME = { de: 'German', en: 'English' } as const;
+const SUGGEST_INSTRUCTION: Record<SuggestAction, string> = {
+  shorten: 'Make the lesson about half as long. Keep every important fact.',
+  add_example: 'Add one short, concrete workplace example. Keep the rest unchanged.',
+  simplify: 'Rewrite in simpler words and shorter sentences (reading level B1). Keep the facts.',
+  translate_de: 'Translate the lesson to German. Keep the structure.',
+};
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const AUTHORING_SYSTEM_PROMPT =
   'You are an AI course-authoring interviewer for a corporate training platform. A subject-matter ' +
@@ -148,6 +173,166 @@ export class OpenAiService {
     const content = response.choices[0]?.message?.content;
     if (!content) throw new Error('OpenAI returned no chat reply');
     return content;
+  }
+
+  // ── Course Studio drafting ──────────────────────────────────────────────
+  // With AI_STUB=1 (never in production) the methods below return canned
+  // content, so the whole draft flow can be run without a provider key.
+  private get stubbed() {
+    return this.config.get<string>('AI_STUB') === '1' && this.config.get<string>('NODE_ENV') !== 'production';
+  }
+
+  private async completeJson<T>(name: string, schema: Record<string, unknown>, system: string, user: string, signal: AbortSignal | undefined, stub: () => T): Promise<T> {
+    if (this.stubbed) {
+      await sleep(Number(this.config.get<string>('AI_STUB_DELAY_MS', '400')));
+      signal?.throwIfAborted();
+      return stub();
+    }
+    const response = await this.getClient().chat.completions.create(
+      {
+        model: this.config.get<string>('OPENAI_MODEL', 'gpt-4o-mini'),
+        messages: [
+          { role: 'system', content: system },
+          { role: 'user', content: user },
+        ],
+        response_format: { type: 'json_schema', json_schema: { name, strict: true, schema } },
+      },
+      { signal },
+    );
+    const content = response.choices[0]?.message?.content;
+    if (!content) throw new Error(`OpenAI returned no content for ${name}`);
+    try {
+      return JSON.parse(content) as T;
+    } catch {
+      throw new Error(`OpenAI returned malformed JSON for ${name}`);
+    }
+  }
+
+  private briefPrompt(ctx: DraftContext) {
+    return [
+      `Course brief: ${ctx.brief}`,
+      `Audience: ${ctx.audience}`,
+      `Language: ${LANGUAGE_NAME[ctx.language]}. Tone: ${ctx.tone}.`,
+      ctx.sourceText ? `Source material (use it, do not invent facts beyond it):\n${ctx.sourceText.slice(0, SOURCE_CHARS)}` : null,
+    ]
+      .filter(Boolean)
+      .join('\n');
+  }
+
+  async draftOutline(ctx: DraftContext, moduleCount: number, signal?: AbortSignal): Promise<DraftOutline> {
+    const schema = {
+      type: 'object',
+      properties: {
+        title: { type: 'string' },
+        modules: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: { title: { type: 'string' }, lessons: { type: 'array', items: { type: 'string' } } },
+            required: ['title', 'lessons'],
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ['title', 'modules'],
+      additionalProperties: false,
+    };
+    const outline = await this.completeJson<DraftOutline>(
+      'draft_outline',
+      schema,
+      `You design corporate training courses. Return a short course title and exactly ${moduleCount} modules, each with 2 to 5 lesson titles. Titles only, no lesson text. Write in ${LANGUAGE_NAME[ctx.language]}.`,
+      this.briefPrompt(ctx),
+      signal,
+      () => ({
+        title: ctx.brief.slice(0, 60),
+        modules: Array.from({ length: moduleCount }, (_, m) => ({ title: `Module ${m + 1}`, lessons: [1, 2, 3].map((l) => (ctx.brief.includes('[fail]') && m === 0 && l === 2 ? 'Lesson FAIL' : `Lesson ${m + 1}.${l}`)) })),
+      }),
+    );
+    if (!outline.title?.trim() || !Array.isArray(outline.modules) || outline.modules.length === 0 || outline.modules.some((m) => !m.title?.trim() || !Array.isArray(m.lessons) || m.lessons.length === 0)) {
+      throw new Error('OpenAI returned an unusable outline');
+    }
+    return outline;
+  }
+
+  async writeLesson(ctx: DraftContext, course: string, module: string, lesson: string, allTitles: string[], signal?: AbortSignal): Promise<WrittenLesson> {
+    const schema = {
+      type: 'object',
+      properties: { bodyHtml: { type: 'string' }, estimatedMinutes: { type: 'integer' } },
+      required: ['bodyHtml', 'estimatedMinutes'],
+      additionalProperties: false,
+    };
+    const written = await this.completeJson<WrittenLesson>(
+      'lesson',
+      schema,
+      `You write one lesson of a corporate training course. Use only these HTML tags: p, h3, ul, li, strong, em, blockquote. 150 to 300 words, clear and practical, no filler. estimatedMinutes is the reading time. Write in ${LANGUAGE_NAME[ctx.language]}.`,
+      `${this.briefPrompt(ctx)}\n\nCourse: ${course}\nModule: ${module}\nWrite the lesson: ${lesson}\nOther lessons of the course (do not repeat them): ${allTitles.join('; ')}`,
+      signal,
+      () => {
+        if (lesson.includes('FAIL')) throw new Error('stub lesson failure');
+        return { bodyHtml: `<p>${lesson}.</p><script>alert(1)</script>`, estimatedMinutes: 4 };
+      },
+    );
+    const bodyHtml = sanitizeLessonHtml(written.bodyHtml ?? '');
+    if (!bodyHtml) throw new Error('OpenAI returned an empty lesson');
+    return { bodyHtml, estimatedMinutes: Math.min(Math.max(Math.round(written.estimatedMinutes) || 4, 1), 30) };
+  }
+
+  async writeQuiz(ctx: DraftContext, course: string, lessonTexts: string[], questionCount: number, signal?: AbortSignal): Promise<DraftQuestion[]> {
+    const schema = {
+      type: 'object',
+      properties: {
+        questions: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              prompt: { type: 'string' },
+              options: { type: 'array', items: { type: 'string' } },
+              correctIndex: { type: 'integer' },
+              explanation: { type: 'string' },
+              topic: { type: 'string' },
+            },
+            required: ['prompt', 'options', 'correctIndex', 'explanation', 'topic'],
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ['questions'],
+      additionalProperties: false,
+    };
+    const { questions } = await this.completeJson<{ questions: DraftQuestion[] }>(
+      'quiz',
+      schema,
+      `You write the final quiz of a corporate training course: exactly ${questionCount} single-choice questions with 2 to 4 options, one correct option (correctIndex, counting from 0) and a one-sentence explanation. Base them only on the lessons. Write in ${LANGUAGE_NAME[ctx.language]}.`,
+      `Course: ${course}\nLessons:\n${lessonTexts.join('\n---\n').slice(0, SOURCE_CHARS)}`,
+      signal,
+      () => ({
+        questions: Array.from({ length: questionCount }, (_, i) => ({ prompt: `Question ${i + 1}?`, options: ['Yes', 'No'], correctIndex: 0, explanation: 'Because.', topic: 'General' })),
+      }),
+    );
+    const valid = (questions ?? []).filter((q) => q.prompt?.trim() && q.options?.length >= 2 && Number.isInteger(q.correctIndex) && q.correctIndex >= 0 && q.correctIndex < q.options.length);
+    if (valid.length === 0) throw new Error('OpenAI returned no usable quiz questions');
+    return valid.slice(0, questionCount);
+  }
+
+  async suggestLesson(action: SuggestAction, bodyHtml: string, signal?: AbortSignal): Promise<WrittenLesson> {
+    const schema = {
+      type: 'object',
+      properties: { bodyHtml: { type: 'string' }, estimatedMinutes: { type: 'integer' } },
+      required: ['bodyHtml', 'estimatedMinutes'],
+      additionalProperties: false,
+    };
+    const suggestion = await this.completeJson<WrittenLesson>(
+      'lesson_suggestion',
+      schema,
+      `You edit one lesson of a corporate training course. ${SUGGEST_INSTRUCTION[action]} Use only these HTML tags: p, h3, ul, li, strong, em, blockquote. estimatedMinutes is the new reading time.`,
+      bodyHtml,
+      signal,
+      () => ({ bodyHtml: `<p>(${action}) ${bodyHtml.replace(/<[^>]+>/g, ' ').slice(0, 80)}</p>`, estimatedMinutes: 3 }),
+    );
+    const cleaned = sanitizeLessonHtml(suggestion.bodyHtml ?? '');
+    if (!cleaned) throw new Error('OpenAI returned an empty suggestion');
+    return { bodyHtml: cleaned, estimatedMinutes: Math.min(Math.max(Math.round(suggestion.estimatedMinutes) || 3, 1), 30) };
   }
 }
 

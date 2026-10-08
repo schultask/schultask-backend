@@ -5,6 +5,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { OpenAiService } from './openai.service';
 import { AI_OUTLINE_QUEUE } from './ai.constants';
 import { GenerateOutlineSectionDto } from './dto/generate-outline.dto';
+import { AiDraftService, DraftJobData } from './ai-draft.service';
 
 export type GenerateOutlineJobData = {
   orgId: string;
@@ -20,16 +21,23 @@ export type GenerateOutlineJobResult = { courseId: string };
 // both always operate on a course that already exists (created first via
 // the plain POST /courses path), matching elearnio's own KI Generator,
 // which runs inside a course rather than forking before one exists.
-@Processor(AI_OUTLINE_QUEUE)
+@Processor(AI_OUTLINE_QUEUE, { concurrency: 3 })
 export class AiOutlineProcessor extends WorkerHost {
   constructor(
     private readonly openai: OpenAiService,
     private readonly prisma: PrismaService,
+    private readonly draft: AiDraftService,
   ) {
     super();
   }
 
-  async process(job: Job<GenerateOutlineJobData>): Promise<GenerateOutlineJobResult> {
+  // One queue, two kinds of job: 'draft' (Course Studio) and 'generate' (the builder's outline generator).
+  async process(job: Job<GenerateOutlineJobData | DraftJobData>): Promise<GenerateOutlineJobResult> {
+    if (job.name === 'draft') return this.draft.run(job as Job<DraftJobData>);
+    return this.generate(job as Job<GenerateOutlineJobData>);
+  }
+
+  private async generate(job: Job<GenerateOutlineJobData>): Promise<GenerateOutlineJobResult> {
     const { orgId, courseId, description, sections } = job.data;
     // orgId is the queue-level cross-org boundary — matches every other
     // job/analytics path that scopes off the JWT's orgId, not a request param.

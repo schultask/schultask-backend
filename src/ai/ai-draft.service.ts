@@ -1,0 +1,267 @@
+import { ForbiddenException, Injectable, Logger } from '@nestjs/common';
+import { InjectQueue } from '@nestjs/bullmq';
+import { Job, Queue, UnrecoverableError } from 'bullmq';
+import { Prisma } from '@prisma/client';
+import { PrismaService } from '../prisma/prisma.service';
+import { apiError } from '../common/api-error';
+import { courseTreeInclude } from '../assignments/learner-activity';
+import { qualityChecks } from '../courses/quality-checks';
+import { AI_OUTLINE_QUEUE } from './ai.constants';
+import { AiDraftDto } from './dto/ai-draft.dto';
+import { DraftContext, OpenAiService } from './openai.service';
+
+export const MIN_BRIEF_CHARS = 15;
+const FINAL_QUIZ_QUESTIONS = 4;
+const FINAL_QUIZ_PASS_MARK = 80;
+const LESSON_CONCURRENCY = 3;
+const FAILED_MESSAGE = 'The AI service did not answer. Your brief is saved.';
+
+export type DraftJobData = { orgId: string; courseId: string; userId: string; moduleCount: number; ctx: Omit<DraftContext, 'sourceText'>; attachmentIds: string[] };
+
+type LessonState = 'queued' | 'writing' | 'ready' | 'failed';
+type StageKey = 'reading_brief' | 'outlining' | 'writing_lessons' | 'creating_quiz' | 'checking';
+export type DraftProgress = { progressPct: number; etaSeconds: number | null; stages: { key: StageKey; state: string; detail: string | null }[]; outline: OutlineModule[] };
+type OutlineModule = { moduleId: string | null; title: string; state: LessonState; lessons: { lessonId: string | null; title: string; state: LessonState }[] };
+
+// Starts the studio's "describe a course" job and runs it: outline, then the
+// lessons a few at a time, then the final quiz. Everything the job writes is
+// saved as soon as it exists, and each poll reads the progress the job keeps
+// on itself, so a closed tab loses nothing and one failed lesson costs one lesson.
+@Injectable()
+export class AiDraftService {
+  private readonly logger = new Logger(AiDraftService.name);
+  private readonly running = new Map<string, AbortController>();
+
+  constructor(
+    @InjectQueue(AI_OUTLINE_QUEUE) private readonly queue: Queue,
+    private readonly prisma: PrismaService,
+    private readonly openai: OpenAiService,
+  ) {}
+
+  async start(user: { id: string; orgId: string }, dto: AiDraftDto) {
+    const org = await this.prisma.organization.findUniqueOrThrow({ where: { id: user.orgId }, select: { aiDraftingEnabled: true, aiUploadedDocumentsAllowed: true } });
+    if (!org.aiDraftingEnabled) throw new ForbiddenException('AI drafting is switched off for this company');
+
+    const brief = dto.brief.trim().replace(/\s+/g, ' ');
+    if (brief.length < MIN_BRIEF_CHARS) throw apiError(400, 'brief_too_short', 'Add a bit more detail so the draft fits your team.');
+    const attachmentIds = [...new Set(dto.attachmentIds)];
+    if (attachmentIds.length > 0) {
+      if (!org.aiUploadedDocumentsAllowed) throw new ForbiddenException('Sending uploaded documents to the AI is switched off for this company');
+      const found = await this.prisma.aiAttachment.count({ where: { id: { in: attachmentIds }, orgId: user.orgId } });
+      if (found !== attachmentIds.length) throw apiError(400, 'attachment_not_found', 'One of the attached files is no longer available. Attach it again.');
+    }
+
+    const course = await this.prisma.course.create({
+      data: { orgId: user.orgId, createdBy: user.id, title: brief.slice(0, 80), description: brief, aiGenerated: true, languages: [dto.language] },
+    });
+    await this.prisma.aiDraftLog.create({ data: { orgId: user.orgId, courseId: course.id, courseTitle: course.title, createdBy: user.id } });
+    const data: DraftJobData = {
+      orgId: user.orgId,
+      courseId: course.id,
+      userId: user.id,
+      moduleCount: dto.moduleCount,
+      ctx: { brief, audience: dto.audience?.trim() || 'All employees', language: dto.language, tone: dto.tone },
+      attachmentIds,
+    };
+    const job = await this.queue.add('draft', data, { removeOnComplete: { age: 86400 }, removeOnFail: { age: 86400 } });
+    await this.prisma.course.update({ where: { id: course.id }, data: { aiJobId: job.id } });
+    return { jobId: job.id, courseId: course.id };
+  }
+
+  // True when the job was running here and has been told to stop.
+  cancel(jobId: string) {
+    const controller = this.running.get(jobId);
+    controller?.abort();
+    return !!controller;
+  }
+
+  async run(job: Job<DraftJobData>) {
+    const { orgId, courseId, ctx, moduleCount, attachmentIds } = job.data;
+    const controller = new AbortController();
+    const signal = controller.signal;
+    this.running.set(job.id!, controller);
+
+    const stages = new Map<StageKey, { state: 'waiting' | 'active' | 'done'; detail: string | null }>(
+      (['reading_brief', 'outlining', 'writing_lessons', 'creating_quiz', 'checking'] as StageKey[]).map((k) => [k, { state: 'waiting', detail: null }]),
+    );
+    let outline: OutlineModule[] = [];
+    let progressPct = 0;
+    let etaSeconds: number | null = null;
+    const stage = (key: StageKey, state: 'active' | 'done', detail: string | null = null) => stages.set(key, { state, detail });
+    const publish = () =>
+      job.updateProgress({
+        progressPct,
+        etaSeconds,
+        stages: [...stages].map(([key, s]) => ({ key, ...s })),
+        outline,
+      });
+
+    try {
+      stage('reading_brief', 'active');
+      await publish();
+      const attachments = await this.prisma.aiAttachment.findMany({ where: { id: { in: attachmentIds }, orgId }, select: { text: true } });
+      const full: DraftContext = { ...ctx, sourceText: attachments.map((a) => a.text).join('\n\n') };
+      stage('reading_brief', 'done');
+      progressPct = 5;
+
+      stage('outlining', 'active');
+      await publish();
+      let drafted;
+      try {
+        drafted = await this.openai.draftOutline(full, moduleCount, signal);
+      } catch (err) {
+        this.throwIfCancelled(signal);
+        this.logger.warn(`Outline failed for course ${courseId}: ${(err as Error).message}`);
+        throw new Error(FAILED_MESSAGE);
+      }
+      const created = await this.saveOutline(courseId, drafted.title.trim().slice(0, 120), drafted.modules.slice(0, moduleCount));
+      outline = created.map((m) => ({
+        moduleId: m.id,
+        title: m.title,
+        state: 'queued',
+        lessons: m.lessons.map((l) => ({ lessonId: l.id, title: l.title, state: 'queued' })),
+      }));
+      const lessonCount = outline.reduce((sum, m) => sum + m.lessons.length, 0);
+      stage('outlining', 'done', `${outline.length} modules and ${lessonCount} lessons`);
+      progressPct = 15;
+      await publish();
+
+      // The final quiz is the last lesson of the last module; it is not written like the others.
+      const quizLesson = outline.at(-1)!.lessons.at(-1)!;
+      const tasks = outline.flatMap((m) => m.lessons.filter((l) => l !== quizLesson).map((l) => ({ module: m, lesson: l })));
+      const titles = tasks.map((t) => t.lesson.title);
+      const texts: string[] = [];
+      const startedAt = Date.now();
+      let finished = 0;
+      let next = 0;
+      stage('writing_lessons', 'active', `lesson 1 of ${tasks.length}`);
+      const writer = async () => {
+        while (next < tasks.length) {
+          signal.throwIfAborted();
+          const { module, lesson } = tasks[next++];
+          lesson.state = 'writing';
+          module.state = 'writing';
+          await publish();
+          try {
+            const written = await this.openai.writeLesson(full, drafted.title, module.title, lesson.title, titles, signal);
+            await this.saveLesson(lesson.lessonId!, written.bodyHtml, written.estimatedMinutes);
+            texts.push(`${lesson.title}\n${written.bodyHtml.replace(/<[^>]+>/g, ' ')}`);
+            lesson.state = 'ready';
+          } catch (err) {
+            this.throwIfCancelled(signal);
+            this.logger.warn(`Lesson "${lesson.title}" failed in course ${courseId}: ${(err as Error).message}`);
+            lesson.state = 'failed';
+          }
+          finished++;
+          if (module.lessons.every((l) => l === quizLesson || l.state === 'ready' || l.state === 'failed')) module.state = 'ready';
+          progressPct = 15 + Math.round((70 * finished) / tasks.length);
+          etaSeconds = Math.round(((Date.now() - startedAt) / finished / 1000) * (tasks.length - finished));
+          stage('writing_lessons', 'active', `lesson ${Math.min(finished + 1, tasks.length)} of ${tasks.length}`);
+          await publish();
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(LESSON_CONCURRENCY, tasks.length) }, writer));
+      stage('writing_lessons', 'done', `${tasks.length} lessons`);
+
+      stage('creating_quiz', 'active');
+      quizLesson.state = 'writing';
+      progressPct = 88;
+      etaSeconds = null;
+      await publish();
+      try {
+        const questions = await this.openai.writeQuiz(full, drafted.title, texts, FINAL_QUIZ_QUESTIONS, signal);
+        await this.saveQuiz(quizLesson.lessonId!, questions);
+        quizLesson.state = 'ready';
+      } catch (err) {
+        this.throwIfCancelled(signal);
+        this.logger.warn(`Quiz failed in course ${courseId}: ${(err as Error).message}`);
+        quizLesson.state = 'failed';
+      }
+      outline.at(-1)!.state = 'ready';
+      stage('creating_quiz', 'done');
+
+      stage('checking', 'active');
+      progressPct = 95;
+      await publish();
+      const tree = await this.prisma.course.findUniqueOrThrow({ where: { id: courseId }, include: courseTreeInclude });
+      const notes = qualityChecks(tree).filter((c) => c.severity !== 'ok').length;
+      stage('checking', 'done', notes > 0 ? `${notes} ${notes === 1 ? 'note' : 'notes'} to review` : null);
+      progressPct = 100;
+      etaSeconds = 0;
+      await publish();
+      return { courseId };
+    } catch (err) {
+      this.throwIfCancelled(signal);
+      throw err;
+    } finally {
+      this.running.delete(job.id!);
+      await this.prisma.course.updateMany({ where: { id: courseId, aiJobId: job.id }, data: { aiJobId: null } });
+      await this.prisma.aiAttachment.deleteMany({ where: { id: { in: attachmentIds }, orgId } });
+    }
+  }
+
+  private throwIfCancelled(signal: AbortSignal) {
+    if (signal.aborted) throw new UnrecoverableError('Cancelled');
+  }
+
+  private async saveOutline(courseId: string, title: string, modules: { title: string; lessons: string[] }[]) {
+    const course = await this.prisma.course.update({
+      where: { id: courseId },
+      data: {
+        title,
+        modules: {
+          create: modules.map((module, mi) => ({
+            title: module.title.trim().slice(0, 200),
+            sortOrder: mi,
+            lessons: {
+              create: [
+                ...module.lessons.slice(0, 6).map((lesson, li) => ({
+                  title: lesson.trim().slice(0, 200),
+                  sortOrder: li,
+                  blocks: { create: [{ type: 'text' as const, contentJson: { body: '' }, sortOrder: 0 }] },
+                })),
+                ...(mi === modules.length - 1
+                  ? [
+                      {
+                        title: 'Final quiz',
+                        sortOrder: 99,
+                        blocks: { create: [{ type: 'quiz' as const, contentJson: { passingScorePct: FINAL_QUIZ_PASS_MARK, questions: [] }, sortOrder: 0 }] },
+                      },
+                    ]
+                  : []),
+              ],
+            },
+          })),
+        },
+      },
+      include: { modules: { orderBy: { sortOrder: 'asc' }, include: { lessons: { orderBy: { sortOrder: 'asc' } } } } },
+    });
+    return course.modules;
+  }
+
+  private async saveLesson(lessonId: string, bodyHtml: string, minutes: number) {
+    await this.prisma.$transaction([
+      this.prisma.lessonBlock.updateMany({ where: { lessonId, type: 'text' }, data: { contentJson: { body: bodyHtml } } }),
+      this.prisma.lesson.update({ where: { id: lessonId }, data: { aiWritten: true, durationMinutes: minutes } }),
+    ]);
+  }
+
+  private async saveQuiz(lessonId: string, questions: { prompt: string; options: string[]; correctIndex: number; explanation: string; topic: string }[]) {
+    const content = {
+      passingScorePct: FINAL_QUIZ_PASS_MARK,
+      questions: questions.map((q, i) => ({
+        id: `q_${i + 1}`,
+        type: 'single',
+        topic: q.topic,
+        prompt: q.prompt,
+        options: q.options.map((text, oi) => ({ id: String.fromCharCode(97 + oi), text })),
+        correctOptionId: String.fromCharCode(97 + q.correctIndex),
+        explanation: q.explanation,
+      })),
+    };
+    await this.prisma.$transaction([
+      this.prisma.lessonBlock.updateMany({ where: { lessonId, type: 'quiz' }, data: { contentJson: content as Prisma.InputJsonValue } }),
+      this.prisma.lesson.update({ where: { id: lessonId }, data: { aiWritten: true, durationMinutes: Math.max(questions.length, 2) } }),
+    ]);
+  }
+}
