@@ -22,6 +22,7 @@ import { CheckAbility } from '../casl/check-ability.decorator';
 import { AppAbility } from '../casl/casl-ability.factory';
 import { CurrentUser, CurrentUserPayload } from '../auth/current-user.decorator';
 import { CoursesService } from './courses.service';
+import { StudioService } from './studio.service';
 import { CreateCourseDto } from './dto/create-course.dto';
 import { UpdateCourseDto } from './dto/update-course.dto';
 
@@ -32,7 +33,10 @@ type AbilityRequest = { ability: AppAbility };
 @Controller('courses')
 @UseGuards(JwtAuthGuard, AbilityGuard)
 export class CoursesController {
-  constructor(private readonly courses: CoursesService) {}
+  constructor(
+    private readonly courses: CoursesService,
+    private readonly studio: StudioService,
+  ) {}
 
   @Post()
   @CheckAbility('create', 'Course')
@@ -46,10 +50,29 @@ export class CoursesController {
     return this.courses.findAll(req.ability);
   }
 
+  // Declared before ':id' so the id route does not swallow it.
+  @Get('studio-home')
+  @CheckAbility('create', 'Course')
+  studioHome(@Req() req: AbilityRequest) {
+    return this.studio.home(req.ability);
+  }
+
   @Get(':id')
   @CheckAbility('read', 'Course')
   findOne(@Req() req: AbilityRequest, @Param('id') id: string) {
     return this.courses.findOne(req.ability, id);
+  }
+
+  @Get(':id/studio')
+  @CheckAbility('update', 'Course')
+  studioReview(@Req() req: AbilityRequest, @Param('id') id: string) {
+    return this.studio.review(req.ability, id);
+  }
+
+  @Get(':id/publish-checks')
+  @CheckAbility('publish', 'Course')
+  publishChecks(@Req() req: AbilityRequest, @CurrentUser() user: CurrentUserPayload, @Param('id') id: string) {
+    return this.studio.publishChecks(req.ability, user.orgId, id);
   }
 
   @Patch(':id')

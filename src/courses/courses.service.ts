@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
 import { accessibleBy } from '@casl/prisma';
 import { CourseStatus, Prisma } from '@prisma/client';
 import { randomUUID } from 'crypto';
@@ -6,6 +6,9 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { StorageService } from '../storage/storage.service';
 import { AppAbility } from '../casl/casl-ability.factory';
+import { apiError } from '../common/api-error';
+import { courseTreeInclude } from '../assignments/learner-activity';
+import { blockersOf, qualityChecks } from './quality-checks';
 import { CreateCourseDto } from './dto/create-course.dto';
 import { UpdateCourseDto } from './dto/update-course.dto';
 import { CreateModuleDto } from './dto/create-module.dto';
@@ -85,6 +88,9 @@ export class CoursesService {
 
   async publish(ability: AppAbility, actor: Actor, id: string) {
     await this.findCourseOrThrow(ability, id, 'publish');
+    const tree = await this.prisma.course.findUniqueOrThrow({ where: { id }, include: courseTreeInclude });
+    const blockers = blockersOf(qualityChecks(tree));
+    if (blockers.length > 0) throw apiError(HttpStatus.UNPROCESSABLE_ENTITY, 'publish_blocked', blockers[0].message);
     const published = await this.prisma.course.update({ where: { id }, data: { status: CourseStatus.published, publishedAt: new Date() } });
     await this.auditCourse(actor, 'course.published', id);
     return published;
@@ -187,7 +193,16 @@ export class CoursesService {
     await this.findModuleOrThrow(ability, moduleId, 'update');
     const lesson = await this.prisma.lesson.findFirst({ where: { id: lessonId, moduleId } });
     if (!lesson) throw new NotFoundException('Lesson not found');
+    await this.markReviewed(lesson);
     return this.prisma.lesson.update({ where: { id: lessonId }, data: dto });
+  }
+
+  // The first edit of an AI-written lesson counts as a person reviewing it.
+  // Also bumps the course so the studio's "edited ... ago" stays right.
+  private async markReviewed(lesson: { id: string; moduleId: string }) {
+    await this.prisma.lesson.updateMany({ where: { id: lesson.id, aiWritten: true, reviewedAt: null }, data: { reviewedAt: new Date() } });
+    const module = await this.prisma.module.findUnique({ where: { id: lesson.moduleId }, select: { courseId: true } });
+    if (module) await this.prisma.course.update({ where: { id: module.courseId }, data: { updatedAt: new Date() } });
   }
 
   async removeLesson(ability: AppAbility, moduleId: string, lessonId: string) {
@@ -249,6 +264,7 @@ export class CoursesService {
     await this.findLessonOrThrow(ability, moduleId, lessonId, 'update');
     const block = await this.prisma.lessonBlock.findFirst({ where: { id: blockId, lessonId } });
     if (!block) throw new NotFoundException('Block not found');
+    await this.markReviewed({ id: lessonId, moduleId });
 
     // Same reasoning as the old per-lesson version: an uploaded object left
     // behind under a changed type would never be reachable again (the

@@ -9,5 +9,6 @@ import { CompanyModule } from '../company/company.module';
   imports: [CaslModule, CompanyModule],
   controllers: [UsersController],
   providers: [UsersService, PeopleService],
+  exports: [PeopleService],
 })
 export class UsersModule {}

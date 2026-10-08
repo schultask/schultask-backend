@@ -195,6 +195,8 @@ model Course {
   certificateValidMonths Int?           @default(12) @map("certificate_valid_months")
   // When the course was last published; null while a draft.
   publishedAt            DateTime?      @map("published_at")
+  // Running AI draft job of this course; cleared when the job ends.
+  aiJobId                String?        @map("ai_job_id")
   createdBy              String         @map("created_by")
   createdAt              DateTime       @default(now()) @map("created_at")
   updatedAt              DateTime       @updatedAt @map("updated_at")
@@ -239,15 +241,19 @@ enum LessonContentType {
 // exactly one. See PROGRESS.md's lesson-blocks entry for the migration
 // that split this out of a single-content-column Lesson.
 model Lesson {
-  id              String   @id @default(uuid())
-  moduleId        String   @map("module_id")
+  id              String    @id @default(uuid())
+  moduleId        String    @map("module_id")
   title           String
-  sortOrder       Int      @default(0) @map("sort_order")
+  sortOrder       Int       @default(0) @map("sort_order")
   // Authored estimate in whole minutes; a course's duration is the sum.
-  durationMinutes Int      @default(5) @map("duration_minutes")
+  durationMinutes Int       @default(5) @map("duration_minutes")
   // Optional lessons don't count toward completion or the certificate.
-  required        Boolean  @default(true)
-  tags            String[] @default([])
+  required        Boolean   @default(true)
+  tags            String[]  @default([])
+  // Written by the AI draft job; reviewedAt is set the first time a person
+  // edits an AI-written lesson (the studio's "reviewed" count).
+  aiWritten       Boolean   @default(false) @map("ai_written")
+  reviewedAt      DateTime? @map("reviewed_at")
 
   module Module        @relation(fields: [moduleId], references: [id], onDelete: Cascade)
   blocks LessonBlock[]
@@ -646,4 +652,18 @@ model TeamMember {
   @@id([teamId, userId])
   @@index([userId])
   @@map("team_members")
+}
+
+// Source material for an AI draft: the text is extracted at upload and the
+// row is deleted when the draft job ends (or after a day, if never used).
+model AiAttachment {
+  id        String   @id @default(uuid())
+  orgId     String   @map("org_id")
+  userId    String   @map("user_id")
+  filename  String
+  text      String
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([orgId])
+  @@map("ai_attachments")
 }
