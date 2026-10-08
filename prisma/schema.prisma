@@ -30,7 +30,10 @@ model Organization {
   leaderboardPolicy  LeaderboardPolicy  @default(opt_in) @map("leaderboard_policy")
   // Seats on the plan; only active accounts use one (pending invites hold one until accepted).
   seatLimit          Int                @default(50) @map("seat_limit")
+  // The admin dismissed the first-run setup checklist.
+  onboardingSkipped  Boolean            @default(false) @map("onboarding_skipped")
   teams              Team[]
+  auditLogs          AuditLog[]
 
   @@map("organizations")
 }
@@ -163,6 +166,8 @@ model Course {
   version                Int            @default(1)
   // Months a certificate stays valid after completion; null = never expires.
   certificateValidMonths Int?           @default(12) @map("certificate_valid_months")
+  // When the course was last published; null while a draft.
+  publishedAt            DateTime?      @map("published_at")
   createdBy              String         @map("created_by")
   createdAt              DateTime       @default(now()) @map("created_at")
   updatedAt              DateTime       @updatedAt @map("updated_at")
@@ -510,4 +515,20 @@ enum AssignmentTargetKind {
   team
   everyone
   people
+}
+
+// Who did something sensitive and when (for example an export with real
+// names). Append-only; read only through a future audit view.
+model AuditLog {
+  id        String   @id @default(uuid())
+  orgId     String   @map("org_id")
+  userId    String   @map("user_id")
+  action    String
+  details   Json?
+  createdAt DateTime @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [orgId], references: [id])
+
+  @@index([orgId, createdAt])
+  @@map("audit_logs")
 }
