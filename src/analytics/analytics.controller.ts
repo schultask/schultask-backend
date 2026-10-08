@@ -1,4 +1,4 @@
-import { Controller, Get, HttpCode, Param, Post, Req, UseGuards } from '@nestjs/common';
+import { Controller, Get, HttpCode, Param, ParseIntPipe, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { AbilityGuard } from '../casl/ability.guard';
 import { CheckAbility } from '../casl/check-ability.decorator';
@@ -6,6 +6,8 @@ import { AppAbility } from '../casl/casl-ability.factory';
 import { CurrentUser, CurrentUserPayload } from '../auth/current-user.decorator';
 import { AnalyticsService } from './analytics.service';
 import { RollupService } from './rollup.service';
+import { OverviewService } from './overview.service';
+import { OverviewQueryDto } from './dto/overview-query.dto';
 
 type AbilityRequest = { ability: AppAbility };
 
@@ -15,12 +17,13 @@ export class AnalyticsController {
   constructor(
     private readonly analytics: AnalyticsService,
     private readonly rollup: RollupService,
+    private readonly overview: OverviewService,
   ) {}
 
   @Get('org-overview')
   @CheckAbility('view_org', 'Analytics')
-  orgOverview(@CurrentUser() user: CurrentUserPayload) {
-    return this.analytics.orgOverview(user.orgId);
+  orgOverview(@CurrentUser() user: CurrentUserPayload, @Query() query: OverviewQueryDto) {
+    return this.overview.overview(user.orgId, query);
   }
 
   // Self-scoped by ownership, same as AssignmentsController's /assignments/me
@@ -41,8 +44,8 @@ export class AnalyticsController {
   // assignments, not a gamification feature. See AnalyticsService.needsAttention.
   @Get('needs-attention')
   @CheckAbility('view_org', 'Analytics')
-  needsAttention(@CurrentUser() user: CurrentUserPayload) {
-    return this.analytics.needsAttention(user.orgId);
+  needsAttention(@CurrentUser() user: CurrentUserPayload, @Query('limit', new ParseIntPipe({ optional: true })) limit?: number) {
+    return this.analytics.needsAttention(user.orgId, Math.min(Math.max(limit ?? 10, 1), 50));
   }
 
   // Manual on-demand recompute, scoped to the caller's own org — the

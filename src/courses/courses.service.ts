@@ -79,7 +79,7 @@ export class CoursesService {
 
   async publish(ability: AppAbility, id: string) {
     await this.findCourseOrThrow(ability, id, 'publish');
-    return this.prisma.course.update({ where: { id }, data: { status: CourseStatus.published } });
+    return this.prisma.course.update({ where: { id }, data: { status: CourseStatus.published, publishedAt: new Date() } });
   }
 
   async setThumbnail(ability: AppAbility, id: string, file: Express.Multer.File) {
