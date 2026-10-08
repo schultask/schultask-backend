@@ -1,0 +1,207 @@
+/* Minimal standalone styling for the exported SCORM package — no build
+   step, no external fonts (a SCORM zip should work fully offline inside an
+   LMS iframe with no network access), just enough structure to read as a
+   real course rather than an unstyled document dump. */
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  background: #f7f7f5;
+  color: #12141c;
+}
+
+#app {
+  display: flex;
+  min-height: 100vh;
+}
+
+.st-sidebar {
+  width: 300px;
+  flex-shrink: 0;
+  background: #ffffff;
+  border-right: 1px solid #e3e3e0;
+  padding: 20px;
+  overflow-y: auto;
+}
+
+.st-sidebar h1 {
+  font-size: 1.1rem;
+  margin: 0 0 4px;
+}
+
+.st-sidebar p.st-desc {
+  font-size: 0.8rem;
+  color: #6b6f7a;
+  margin: 0 0 16px;
+}
+
+.st-progress-track {
+  height: 6px;
+  border-radius: 999px;
+  background: #eeeeec;
+  overflow: hidden;
+  margin-bottom: 16px;
+}
+
+.st-progress-fill {
+  height: 100%;
+  background: #6d5ef5;
+  transition: width 0.2s ease;
+}
+
+.st-module {
+  margin-bottom: 12px;
+}
+
+.st-module-title {
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: #6b6f7a;
+  margin: 0 0 6px;
+}
+
+.st-lesson-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  font-size: 0.85rem;
+  color: #12141c;
+}
+
+.st-lesson-btn:hover {
+  background: #eeeeec;
+}
+
+.st-lesson-btn.active {
+  background: #6d5ef5;
+  color: #ffffff;
+}
+
+.st-lesson-btn .st-check {
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  border: 1.5px solid currentColor;
+  flex-shrink: 0;
+}
+
+.st-lesson-btn.done .st-check {
+  background: currentColor;
+}
+
+.st-main {
+  flex: 1;
+  padding: 32px 48px;
+  max-width: 760px;
+  overflow-y: auto;
+}
+
+.st-main h2 {
+  margin-top: 0;
+}
+
+.st-block + .st-block {
+  margin-top: 24px;
+  padding-top: 24px;
+  border-top: 1px solid #e5e2da;
+}
+
+.st-body {
+  line-height: 1.6;
+  font-size: 0.95rem;
+}
+
+.st-body img,
+.st-body video {
+  max-width: 100%;
+  border-radius: 8px;
+}
+
+.st-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 16px;
+  border-radius: 8px;
+  border: none;
+  background: #6d5ef5;
+  color: #fff;
+  font-size: 0.85rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.st-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.st-btn.st-secondary {
+  background: #eeeeec;
+  color: #12141c;
+}
+
+.st-quiz-question {
+  border: 1px solid #e3e3e0;
+  border-radius: 10px;
+  padding: 14px;
+  margin-bottom: 12px;
+  background: #ffffff;
+}
+
+.st-quiz-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+  font-size: 0.9rem;
+}
+
+.st-quiz-result {
+  margin-top: 16px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  font-size: 0.9rem;
+}
+
+.st-quiz-result.pass {
+  background: #e4f6ec;
+  color: #1a8f57;
+}
+
+.st-quiz-result.fail {
+  background: #fbeaea;
+  color: #c23b41;
+}
+
+.st-empty {
+  color: #6b6f7a;
+  font-size: 0.85rem;
+}
+
+@media (max-width: 720px) {
+  #app {
+    flex-direction: column;
+  }
+  .st-sidebar {
+    width: auto;
+    border-right: none;
+    border-bottom: 1px solid #e3e3e0;
+  }
+  .st-main {
+    padding: 24px;
+  }
+}

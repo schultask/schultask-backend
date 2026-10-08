@@ -13,6 +13,7 @@ import { AssignmentsModule } from './assignments/assignments.module';
 import { EventsModule } from './events/events.module';
 import { AnalyticsModule } from './analytics/analytics.module';
 import { AiModule } from './ai/ai.module';
+import { ExportModule } from './export/export.module';
 
 @Module({
   imports: [
@@ -41,6 +42,7 @@ import { AiModule } from './ai/ai.module';
     EventsModule,
     AnalyticsModule,
     AiModule,
+    ExportModule,
   ],
   controllers: [HealthController],
 })
