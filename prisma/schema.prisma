@@ -28,6 +28,9 @@ model Organization {
   // "initials_only" nobody's, "opt_in" only people who agreed.
   leaderboardEnabled Boolean            @default(true) @map("leaderboard_enabled")
   leaderboardPolicy  LeaderboardPolicy  @default(opt_in) @map("leaderboard_policy")
+  // Seats on the plan; only active accounts use one (pending invites hold one until accepted).
+  seatLimit          Int                @default(50) @map("seat_limit")
+  teams              Team[]
 
   @@map("organizations")
 }
@@ -48,6 +51,7 @@ model User {
   // Soft delete: the account stops working at once; a nightly job removes
   // the row (and the learner's events) 30 days later. Certificates stay.
   deletedAt              DateTime? @map("deleted_at")
+  teamId                 String?   @map("team_id")
   createdAt              DateTime  @default(now()) @map("created_at")
 
   organization       Organization       @relation(fields: [orgId], references: [id])
@@ -61,6 +65,7 @@ model User {
   lessonNotes        LessonNote[]
   certificates       Certificate[]
   notifications      Notification[]
+  team               Team?              @relation(fields: [teamId], references: [id], onDelete: SetNull)
 
   // Global, not per-org: signup/login look up a user by email alone (one
   // email = one account, ever), so the constraint has to match that or the
@@ -245,12 +250,17 @@ model LessonBlock {
 // additive migration (nullable teamId + a check constraint) once a Team
 // model actually exists.
 model Assignment {
-  id        String    @id @default(uuid())
-  orgId     String    @map("org_id")
-  courseId  String    @map("course_id")
-  dueDate   DateTime? @map("due_date")
-  createdBy String    @map("created_by")
-  createdAt DateTime  @default(now()) @map("created_at")
+  id               String               @id @default(uuid())
+  orgId            String               @map("org_id")
+  courseId         String               @map("course_id")
+  dueDate          DateTime?            @map("due_date")
+  createdBy        String               @map("created_by")
+  createdAt        DateTime             @default(now()) @map("created_at")
+  // Who it was assigned to, described when it was created (a later team
+  // change does not rewrite it). remindDaysBefore null = no reminder.
+  targetKind       AssignmentTargetKind @default(people) @map("target_kind")
+  targetLabel      String               @default("") @map("target_label")
+  remindDaysBefore Int?                 @map("remind_days_before")
 
   organization Organization       @relation(fields: [orgId], references: [id])
   course       Course             @relation(fields: [courseId], references: [id])
@@ -383,6 +393,7 @@ model Invite {
   name        String?
   role        String
   invitedById String    @map("invited_by_id")
+  teamId      String?   @map("team_id")
   tokenHash   String    @unique @map("token_hash")
   expiresAt   DateTime  @map("expires_at")
   acceptedAt  DateTime? @map("accepted_at")
@@ -390,6 +401,7 @@ model Invite {
 
   organization Organization @relation(fields: [orgId], references: [id])
   inviter      User         @relation(fields: [invitedById], references: [id])
+  team         Team?        @relation(fields: [teamId], references: [id], onDelete: SetNull)
 
   @@index([orgId, email])
   @@map("invites")
@@ -478,4 +490,24 @@ model Notification {
   @@unique([userId, type, courseId, dueDate])
   @@index([userId, createdAt])
   @@map("notifications")
+}
+
+model Team {
+  id        String   @id @default(uuid())
+  orgId     String   @map("org_id")
+  name      String
+  createdAt DateTime @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [orgId], references: [id])
+  members      User[]
+  invites      Invite[]
+
+  @@unique([orgId, name])
+  @@map("teams")
+}
+
+enum AssignmentTargetKind {
+  team
+  everyone
+  people
 }
