@@ -6,6 +6,7 @@ import { AppAbility } from '../casl/casl-ability.factory';
 import { CoursesService } from './courses.service';
 import { CreateModuleDto } from './dto/create-module.dto';
 import { UpdateModuleDto } from './dto/update-module.dto';
+import { ReorderDto } from './dto/reorder.dto';
 
 type AbilityRequest = { ability: AppAbility };
 
@@ -21,6 +22,16 @@ export class ModulesController {
   @CheckAbility('update', 'Course')
   create(@Req() req: AbilityRequest, @Param('courseId') courseId: string, @Body() dto: CreateModuleDto) {
     return this.courses.createModule(req.ability, courseId, dto);
+  }
+
+  // Registered ahead of the `:moduleId` route below — Nest/Express match
+  // path segments in declaration order, so a literal "reorder" segment here
+  // has to come first or it would be swallowed as a moduleId value by the
+  // param route instead.
+  @Patch('reorder')
+  @CheckAbility('update', 'Course')
+  reorder(@Req() req: AbilityRequest, @Param('courseId') courseId: string, @Body() dto: ReorderDto) {
+    return this.courses.reorderModules(req.ability, courseId, dto);
   }
 
   @Patch(':moduleId')

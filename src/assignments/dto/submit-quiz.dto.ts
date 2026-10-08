@@ -1,7 +1,7 @@
 import { IsObject } from 'class-validator';
 
 export class SubmitQuizDto {
-  // questionId -> chosen optionId
+  // questionId -> chosen optionId ("single" questions) or optionId[] ("multiple")
   @IsObject()
-  answers!: Record<string, string>;
+  answers!: Record<string, string | string[]>;
 }

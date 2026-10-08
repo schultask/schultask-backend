@@ -42,31 +42,35 @@ export class EnrollmentsController {
     return this.assignments.findEnrollmentCourse(user.id, id);
   }
 
-  // Media for an image/video lesson — see
-  // AssignmentsService.getLessonContentForEnrollment for why this is a
+  // Media for an image/video block — see
+  // AssignmentsService.getBlockContentForEnrollment for why this is a
   // separate route from the admin builder's module-scoped one.
-  @Get('enrollments/:id/lessons/:lessonId/content')
-  async getLessonContent(
+  @Get('enrollments/:id/lessons/:lessonId/blocks/:blockId/content')
+  async getBlockContent(
     @CurrentUser() user: CurrentUserPayload,
     @Param('id') id: string,
     @Param('lessonId') lessonId: string,
+    @Param('blockId') blockId: string,
     @Res() res: Response,
   ) {
-    const { stream, contentType } = await this.assignments.getLessonContentForEnrollment(user.id, id, lessonId);
+    const { stream, contentType } = await this.assignments.getBlockContentForEnrollment(user.id, id, lessonId, blockId);
     res.type(contentType);
     stream.pipe(res);
   }
 
   // Scoring stays server-side (see AssignmentsService.submitQuiz) so the answer
-  // key is never present in a response the learner's browser can inspect.
-  @Post('enrollments/:id/lessons/:lessonId/quiz-submit')
+  // key is never present in a response the learner's browser can inspect. A
+  // lesson can hold more than one quiz block, so submission is scoped to
+  // the specific block, not just the lesson.
+  @Post('enrollments/:id/lessons/:lessonId/blocks/:blockId/quiz-submit')
   submitQuiz(
     @CurrentUser() user: CurrentUserPayload,
     @Param('id') id: string,
     @Param('lessonId') lessonId: string,
+    @Param('blockId') blockId: string,
     @Body() dto: SubmitQuizDto,
   ) {
-    return this.assignments.submitQuiz(user.id, user.orgId, id, lessonId, dto);
+    return this.assignments.submitQuiz(user.id, user.orgId, id, lessonId, blockId, dto);
   }
 
   // Manager/admin view of a course's enrollments — scoped by resolving the

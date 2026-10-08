@@ -145,25 +145,40 @@ enum LessonContentType {
   image
 }
 
+// A lesson is just an ordered title/container now — its actual content
+// lives in LessonBlock below, so a lesson can mix multiple content types
+// (some text, then an image, then a quiz) instead of being pinned to
+// exactly one. See PROGRESS.md's lesson-blocks entry for the migration
+// that split this out of a single-content-column Lesson.
 model Lesson {
+  id        String @id @default(uuid())
+  moduleId  String @map("module_id")
+  title     String
+  sortOrder Int    @default(0) @map("sort_order")
+
+  module Module        @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+  blocks LessonBlock[]
+
+  @@map("lessons")
+}
+
+model LessonBlock {
   id          String            @id @default(uuid())
-  moduleId    String            @map("module_id")
-  title       String
-  contentType LessonContentType @map("content_type")
+  lessonId    String            @map("lesson_id")
+  type        LessonContentType
   contentUrl  String?           @map("content_url")
   // MinIO object key for an uploaded image/video (same pattern as
-  // Course.thumbnailKey). Null when the lesson has no uploaded content —
-  // video/file lessons can still fall back to contentUrl as an external
-  // link. Cleared (and the object deleted) whenever contentType changes,
-  // since an old key would otherwise point at orphaned content of the
-  // wrong kind.
+  // Course.thumbnailKey). Null when the block has no uploaded content —
+  // video/file blocks can still fall back to contentUrl as an external
+  // link. Cleared (and the object deleted) whenever type changes, since an
+  // old key would otherwise point at orphaned content of the wrong kind.
   contentKey  String?           @map("content_key")
   contentJson Json?             @map("content_json")
   sortOrder   Int               @default(0) @map("sort_order")
 
-  module Module @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+  lesson Lesson @relation(fields: [lessonId], references: [id], onDelete: Cascade)
 
-  @@map("lessons")
+  @@map("lesson_blocks")
 }
 
 // PLAN.md's section-4 sketch has a nullable `team_id` here for group

@@ -10,8 +10,19 @@ import { UpdateProgressDto } from './dto/update-progress.dto';
 import { SubmitQuizDto } from './dto/submit-quiz.dto';
 
 type QuizOption = { id: string; text: string };
-type QuizQuestion = { id: string; prompt: string; options: QuizOption[]; correctOptionId: string };
-type QuizContent = { questions: QuizQuestion[] };
+// `type` defaults to "single" when absent — pre-existing quiz data (written
+// before multi-select support existed) has no `type` field and must keep
+// scoring exactly as it did before. "multiple" questions carry
+// correctOptionIds instead of correctOptionId.
+type QuizQuestion = {
+  id: string;
+  prompt: string;
+  options: QuizOption[];
+  type?: 'single' | 'multiple';
+  correctOptionId?: string;
+  correctOptionIds?: string[];
+};
+type QuizContent = { questions: QuizQuestion[]; passingScorePct?: number };
 
 function isQuizContent(value: unknown): value is QuizContent {
   return (
@@ -19,6 +30,20 @@ function isQuizContent(value: unknown): value is QuizContent {
     typeof value === 'object' &&
     Array.isArray((value as { questions?: unknown }).questions)
   );
+}
+
+// "multiple" questions score correct only if the submitted set is exactly
+// the correct set — no partial credit, so a learner can't game a 4-option
+// multi-select by just checking every box. "single" (including absent
+// `type`, i.e. pre-existing quiz data) keeps the original strict-equality
+// check unchanged.
+function isQuestionCorrect(question: QuizQuestion, answer: string | string[] | undefined): boolean {
+  if (question.type === 'multiple') {
+    const correct = new Set(question.correctOptionIds ?? []);
+    const given = new Set(Array.isArray(answer) ? answer : answer ? [answer] : []);
+    return given.size === correct.size && [...given].every((id) => correct.has(id));
+  }
+  return typeof answer === 'string' && answer === question.correctOptionId;
 }
 
 @Injectable()
@@ -121,7 +146,17 @@ export class AssignmentsService {
       where: { id: enrollmentId, userId },
       include: {
         course: {
-          include: { modules: { orderBy: { sortOrder: 'asc' }, include: { lessons: { orderBy: { sortOrder: 'asc' } } } } },
+          include: {
+            modules: {
+              orderBy: { sortOrder: 'asc' },
+              include: {
+                lessons: {
+                  orderBy: { sortOrder: 'asc' },
+                  include: { blocks: { orderBy: { sortOrder: 'asc' } } },
+                },
+              },
+            },
+          },
         },
       },
     });
@@ -129,88 +164,107 @@ export class AssignmentsService {
 
     // The answer key (correctOptionId) must never reach the learner's browser
     // before they submit — this is the one path a plain <img src>-style network
-    // inspection could otherwise read it from. GET /courses/:id (admin) is
-    // untouched; admins need to see and edit correct answers.
+    // inspection could otherwise read it from. Every quiz *block* (a lesson can
+    // hold more than one) gets its correct answers stripped, not just quiz
+    // lessons as a whole. GET /courses/:id (admin) is untouched; admins need
+    // to see and edit correct answers.
     return {
       ...enrollment,
       course: {
         ...enrollment.course,
         modules: enrollment.course.modules.map((module) => ({
           ...module,
-          lessons: module.lessons.map((lesson) => {
-            if (lesson.contentType !== 'quiz' || !isQuizContent(lesson.contentJson)) return lesson;
-            return {
-              ...lesson,
-              contentJson: {
-                questions: lesson.contentJson.questions.map((q) => ({
-                  id: q.id,
-                  prompt: q.prompt,
-                  options: q.options,
-                })),
-              },
-            };
-          }),
+          lessons: module.lessons.map((lesson) => ({
+            ...lesson,
+            blocks: lesson.blocks.map((block) => {
+              if (block.type !== 'quiz' || !isQuizContent(block.contentJson)) return block;
+              return {
+                ...block,
+                contentJson: {
+                  passingScorePct: block.contentJson.passingScorePct,
+                  questions: block.contentJson.questions.map((q) => ({
+                    id: q.id,
+                    prompt: q.prompt,
+                    options: q.options,
+                    type: q.type,
+                  })),
+                },
+              };
+            }),
+          })),
         })),
       },
     };
   }
 
-  // The player's media source for an uploaded image/video lesson —
-  // deliberately not CoursesService.getLessonContentStream (gated on
+  // The player's media source for an uploaded image/video block —
+  // deliberately not CoursesService.getBlockContentStream (gated on
   // course:read), for the same reason findEnrollmentCourse above isn't
   // CoursesService.findOne: a learner has org-wide course:read, so a
   // module-scoped route would let them stream a draft course's content
   // they were never assigned. Resolving through the enrollment closes that
   // on the one path the player actually calls.
-  async getLessonContentForEnrollment(userId: string, enrollmentId: string, lessonId: string) {
+  async getBlockContentForEnrollment(userId: string, enrollmentId: string, lessonId: string, blockId: string) {
     const enrollment = await this.prisma.enrollment.findFirst({ where: { id: enrollmentId, userId } });
     if (!enrollment) throw new NotFoundException('Enrollment not found');
 
-    const lesson = await this.prisma.lesson.findFirst({
-      where: { id: lessonId, module: { courseId: enrollment.courseId } },
+    const block = await this.prisma.lessonBlock.findFirst({
+      where: { id: blockId, lessonId, lesson: { module: { courseId: enrollment.courseId } } },
     });
-    if (!lesson) throw new NotFoundException('Lesson not found');
-    if (!lesson.contentKey) throw new NotFoundException('Lesson has no uploaded content');
+    if (!block) throw new NotFoundException('Block not found');
+    if (!block.contentKey) throw new NotFoundException('Block has no uploaded content');
 
     const [stream, contentType] = await Promise.all([
-      this.storage.getObjectStream(lesson.contentKey),
-      this.storage.getContentType(lesson.contentKey),
+      this.storage.getObjectStream(block.contentKey),
+      this.storage.getContentType(block.contentKey),
     ]);
     return { stream, contentType };
   }
 
-  async submitQuiz(userId: string, orgId: string, enrollmentId: string, lessonId: string, dto: SubmitQuizDto) {
+  async submitQuiz(
+    userId: string,
+    orgId: string,
+    enrollmentId: string,
+    lessonId: string,
+    blockId: string,
+    dto: SubmitQuizDto,
+  ) {
     const enrollment = await this.prisma.enrollment.findFirst({
       where: { id: enrollmentId, userId },
     });
     if (!enrollment) throw new NotFoundException('Enrollment not found');
 
-    const lesson = await this.prisma.lesson.findFirst({
-      where: { id: lessonId, module: { courseId: enrollment.courseId } },
+    const block = await this.prisma.lessonBlock.findFirst({
+      where: { id: blockId, lessonId, lesson: { module: { courseId: enrollment.courseId } } },
     });
-    if (!lesson) throw new NotFoundException('Lesson not found');
-    if (lesson.contentType !== 'quiz') throw new BadRequestException('This lesson is not a quiz');
-    if (!isQuizContent(lesson.contentJson) || lesson.contentJson.questions.length === 0) {
+    if (!block) throw new NotFoundException('Block not found');
+    if (block.type !== 'quiz') throw new BadRequestException('This block is not a quiz');
+    if (!isQuizContent(block.contentJson) || block.contentJson.questions.length === 0) {
       throw new BadRequestException('This quiz has no questions');
     }
 
-    const questions = lesson.contentJson.questions;
-    const correctCount = questions.filter((q) => dto.answers[q.id] === q.correctOptionId).length;
+    const questions = block.contentJson.questions;
+    const correctCount = questions.filter((q) => isQuestionCorrect(q, dto.answers[q.id])).length;
     const totalCount = questions.length;
     const scorePct = Math.round((correctCount / totalCount) * 100);
+    // No threshold set (the common case for existing quizzes) means "any
+    // score passes" — matches the pre-existing behavior exactly rather than
+    // silently failing every quiz written before passingScorePct existed.
+    const passingScorePct = block.contentJson.passingScorePct ?? 0;
+    const passed = scorePct >= passingScorePct;
 
     await this.prisma.learningEvent.create({
       data: {
         orgId,
         userId,
         verb: 'quiz_submitted',
-        objectType: 'lesson',
-        objectId: lessonId,
-        result: { scorePct, correctCount, totalCount },
+        objectType: 'lesson_block',
+        objectId: blockId,
+        result: { scorePct, correctCount, totalCount, passed },
       },
     });
 
-    return { scorePct, correctCount, totalCount };
+    return { scorePct, correctCount, totalCount, passed };
   }
 
   async updateMyProgress(userId: string, enrollmentId: string, dto: UpdateProgressDto) {
