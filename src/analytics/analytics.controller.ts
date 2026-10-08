@@ -23,10 +23,26 @@ export class AnalyticsController {
     return this.analytics.orgOverview(user.orgId);
   }
 
+  // Self-scoped by ownership, same as AssignmentsController's /assignments/me
+  // — no @CheckAbility, so any authenticated learner can call this for their
+  // own dashboard, not just admins/managers (unlike every other route here).
+  @Get('me/weekly-activity')
+  weeklyActivity(@CurrentUser() user: CurrentUserPayload) {
+    return this.analytics.weeklyActivity(user.id);
+  }
+
   @Get('course/:id')
   @CheckAbility('view_org', 'Analytics')
   courseStats(@Req() req: AbilityRequest, @Param('id') id: string) {
     return this.analytics.courseStats(req.ability, id);
+  }
+
+  // Powers the admin dashboard's "Needs attention" list — real overdue
+  // assignments, not a gamification feature. See AnalyticsService.needsAttention.
+  @Get('needs-attention')
+  @CheckAbility('view_org', 'Analytics')
+  needsAttention(@CurrentUser() user: CurrentUserPayload) {
+    return this.analytics.needsAttention(user.orgId);
   }
 
   // Manual on-demand recompute, scoped to the caller's own org — the
