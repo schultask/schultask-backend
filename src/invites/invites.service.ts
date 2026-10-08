@@ -1,4 +1,4 @@
-import { HttpStatus, Injectable, InternalServerErrorException } from '@nestjs/common';
+import { BadRequestException, HttpStatus, Injectable, InternalServerErrorException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
@@ -32,8 +32,22 @@ export class InvitesService {
     ]);
     const origin = this.config.get<string>('FRONTEND_ORIGIN', 'http://localhost:3000');
 
+    const teamIds = [...new Set(dto.invites.flatMap((i) => (i.teamId ? [i.teamId] : [])))];
+    if (teamIds.length) {
+      const known = await this.prisma.team.count({ where: { id: { in: teamIds }, orgId } });
+      if (known !== teamIds.length) throw new BadRequestException('One or more teams are invalid for this organization');
+    }
+
+    // Seats: active accounts use one; a pending invite holds one until it is
+    // accepted or expires, so accepting can never push the org over its plan.
+    const [activeUsers, pendingInvites] = await Promise.all([
+      this.prisma.user.count({ where: { orgId, deletedAt: null } }),
+      this.prisma.invite.count({ where: { orgId, acceptedAt: null, expiresAt: { gt: new Date() } } }),
+    ]);
+    let seatsLeft = org.seatLimit - activeUsers - pendingInvites;
+
     let sent = 0;
-    const skipped: { email: string; reason: 'already_member' }[] = [];
+    const skipped: { email: string; reason: 'already_member' | 'seat_limit' }[] = [];
     const seen = new Set<string>();
 
     for (const item of dto.invites) {
@@ -51,8 +65,15 @@ export class InvitesService {
         continue;
       }
 
+      // Re-inviting replaces the pending invite, so it keeps its own seat.
+      const replacing = await this.prisma.invite.count({ where: { orgId, email, acceptedAt: null, expiresAt: { gt: new Date() } } });
+      if (!replacing && seatsLeft <= 0) {
+        skipped.push({ email, reason: 'seat_limit' });
+        continue;
+      }
+      if (!replacing) seatsLeft--;
+
       const token = randomBytes(32).toString('base64url');
-      // Re-inviting replaces the pending invite, so only the newest link works.
       await this.prisma.$transaction([
         this.prisma.invite.deleteMany({ where: { orgId, email, acceptedAt: null } }),
         this.prisma.invite.create({
@@ -61,6 +82,7 @@ export class InvitesService {
             email,
             name: item.name,
             role: item.role,
+            teamId: item.teamId,
             invitedById: inviterId,
             tokenHash: hashToken(token),
             expiresAt: new Date(Date.now() + INVITE_TTL_MS),
@@ -73,6 +95,10 @@ export class InvitesService {
         text: `${inviter.name} invited you to join ${org.name} on Schultask.\n\nAccept the invite (valid for 7 days):\n\n${origin}/invite/${token}\n`,
       });
       sent++;
+    }
+    // Nothing could be sent because the plan is full: tell the UI to offer more seats.
+    if (sent === 0 && skipped.length > 0 && skipped.every((s) => s.reason === 'seat_limit')) {
+      throw apiError(HttpStatus.CONFLICT, 'seat_limit', 'Your plan has no free seats left.');
     }
     return { sent, skipped };
   }
@@ -112,7 +138,7 @@ export class InvitesService {
         });
         if (claimed.count !== 1) throw this.gone();
         const created = await tx.user.create({
-          data: { orgId: invite.orgId, email: invite.email, name: dto.name, passwordHash },
+          data: { orgId: invite.orgId, email: invite.email, name: dto.name, passwordHash, teamId: invite.teamId },
         });
         await tx.userRole.create({ data: { userId: created.id, roleId: role.id } });
         return created;

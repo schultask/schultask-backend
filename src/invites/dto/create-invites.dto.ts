@@ -1,5 +1,5 @@
 import { Type } from 'class-transformer';
-import { ArrayMaxSize, ArrayMinSize, IsArray, IsEmail, IsIn, IsOptional, IsString, MinLength, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsEmail, IsIn, IsOptional, IsString, IsUUID, MinLength, ValidateNested } from 'class-validator';
 
 // 'admin' is deliberately not allowed — same reason as InviteUserDto.
 export class InviteItemDto {
@@ -13,6 +13,10 @@ export class InviteItemDto {
 
   @IsIn(['manager', 'learner'])
   role!: 'manager' | 'learner';
+
+  @IsOptional()
+  @IsUUID()
+  teamId?: string;
 }
 
 export class CreateInvitesDto {

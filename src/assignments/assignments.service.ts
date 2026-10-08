@@ -49,24 +49,36 @@ export class AssignmentsService {
     private readonly notifications: NotificationsService,
   ) {}
 
-  // Two ids cross an org boundary here — the course and every target user —
-  // and both have to be checked independently, or an admin could assign
-  // their own course to another org's user, or another org's course to
-  // their own users. See PROGRESS.md's Phase 5 notes.
+  // Three kinds of id cross an org boundary here — the course, every target
+  // user and every target team — and each has to be checked independently,
+  // or an admin could assign their own course to another org's user, or
+  // another org's course to their own users. See PROGRESS.md's Phase 5 notes.
   async create(ability: AppAbility, orgId: string, createdBy: string, dto: CreateAssignmentDto) {
     const course = await this.courses.findCourseOrThrow(ability, dto.courseId, 'update');
     if (course.status !== 'published') {
       throw new BadRequestException('Cannot assign a draft course');
     }
 
-    const uniqueUserIds = [...new Set(dto.userIds)];
-    const targetUsers = await this.prisma.user.findMany({
-      where: { id: { in: uniqueUserIds }, orgId },
-      select: { id: true },
-    });
-    if (targetUsers.length !== uniqueUserIds.length) {
+    const personIds = [...new Set(dto.userIds ?? [])];
+    const teamIds = [...new Set(dto.teamIds ?? [])];
+    if (personIds.length + teamIds.length === 0) {
+      throw new BadRequestException('Pick at least one person or team');
+    }
+
+    const [people, teams] = await Promise.all([
+      this.prisma.user.findMany({ where: { id: { in: personIds }, orgId, deletedAt: null }, select: { id: true, name: true } }),
+      this.prisma.team.findMany({ where: { id: { in: teamIds }, orgId }, include: { members: { where: { deletedAt: null }, select: { id: true } } } }),
+    ]);
+    if (people.length !== personIds.length) {
       throw new BadRequestException('One or more target users are invalid for this organization');
     }
+    if (teams.length !== teamIds.length) {
+      throw new BadRequestException('One or more target teams are invalid for this organization');
+    }
+
+    const targetIds = [...new Set([...personIds, ...teams.flatMap((t) => t.members.map((m) => m.id))])];
+    if (targetIds.length === 0) throw new BadRequestException('The chosen teams have no members');
+    const { kind, label } = await this.describeTarget(orgId, targetIds, people, teams);
 
     const assignment = await this.prisma.$transaction(async (tx) => {
       const created = await tx.assignment.create({
@@ -75,7 +87,10 @@ export class AssignmentsService {
           courseId: dto.courseId,
           createdBy,
           dueDate: dto.dueDate ? new Date(dto.dueDate) : undefined,
-          targets: { createMany: { data: uniqueUserIds.map((userId) => ({ userId })) } },
+          targetKind: kind,
+          targetLabel: label,
+          remindDaysBefore: dto.dueDate ? (dto.remindDaysBefore ?? null) : null,
+          targets: { createMany: { data: targetIds.map((userId) => ({ userId })) } },
         },
         include: { targets: true },
       });
@@ -87,7 +102,7 @@ export class AssignmentsService {
       // once (e.g. re-assigned after a deadline); Enrollment is unique on
       // (userId, courseId), so a second assignment must not reset progress.
       await tx.enrollment.createMany({
-        data: uniqueUserIds.map((userId) => ({ userId, courseId: dto.courseId })),
+        data: targetIds.map((userId) => ({ userId, courseId: dto.courseId })),
         skipDuplicates: true,
       });
 
@@ -95,19 +110,81 @@ export class AssignmentsService {
     });
 
     const enrollments = await this.prisma.enrollment.findMany({
-      where: { courseId: dto.courseId, userId: { in: uniqueUserIds } },
+      where: { courseId: dto.courseId, userId: { in: targetIds } },
       select: { id: true, userId: true },
     });
     await this.notifications.notifyAssigned(orgId, course, assignment.dueDate, enrollments);
     return assignment;
   }
 
-  async findAll(ability: AppAbility) {
-    return this.prisma.assignment.findMany({
-      where: accessibleBy(ability, 'read').Assignment,
-      include: { targets: true },
-      orderBy: { createdAt: 'desc' },
-    });
+  // "Everyone" when the targets are the whole active org; one team by name;
+  // otherwise team names plus the individually picked people.
+  private async describeTarget(
+    orgId: string,
+    targetIds: string[],
+    people: { id: string; name: string }[],
+    teams: { name: string; members: { id: string }[] }[],
+  ) {
+    const orgSize = await this.prisma.user.count({ where: { orgId, deletedAt: null } });
+    if (targetIds.length === orgSize) return { kind: 'everyone' as const, label: 'Everyone' };
+    if (teams.length === 1 && people.length === 0) return { kind: 'team' as const, label: teams[0].name };
+
+    const covered = new Set(teams.flatMap((t) => t.members.map((m) => m.id)));
+    const extra = people.filter((p) => !covered.has(p.id));
+    const parts = teams.map((t) => t.name);
+    if (extra.length > 0) {
+      parts.push(extra.length <= 2 && teams.length === 0 ? extra.map((p) => p.name).join(', ') : `${extra.length} ${extra.length === 1 ? 'person' : 'people'}`);
+    }
+    return { kind: 'people' as const, label: parts.join(', ') };
+  }
+
+  // The assignments list: one row per assignment with its completion rolled
+  // up from the targets' enrollments. Totals only, no per-person detail.
+  async findAll(ability: AppAbility, page = 1) {
+    const pageSize = 20;
+    const where = accessibleBy(ability, 'read').Assignment;
+    const [total, rows] = await Promise.all([
+      this.prisma.assignment.count({ where }),
+      this.prisma.assignment.findMany({
+        where,
+        include: { course: { select: { title: true } }, targets: { select: { userId: true } } },
+        orderBy: { createdAt: 'desc' },
+        skip: (page - 1) * pageSize,
+        take: pageSize,
+      }),
+    ]);
+
+    const enrollments = rows.length
+      ? await this.prisma.enrollment.findMany({
+          where: { OR: rows.map((r) => ({ courseId: r.courseId, userId: { in: r.targets.map((t) => t.userId) } })) },
+          select: { userId: true, courseId: true, status: true },
+        })
+      : [];
+    const done = new Set(enrollments.filter((e) => e.status === 'completed').map((e) => `${e.userId}:${e.courseId}`));
+    const today = new Date(new Date().toISOString().slice(0, 10));
+
+    return {
+      items: rows.map((r) => {
+        const members = r.targets.length;
+        const completed = r.targets.filter((t) => done.has(`${t.userId}:${r.courseId}`)).length;
+        const overdueCount = r.dueDate && r.dueDate < today ? members - completed : 0;
+        return {
+          id: r.id,
+          courseId: r.courseId,
+          courseTitle: r.course.title,
+          target: { kind: r.targetKind, label: r.targetLabel || `${members} ${members === 1 ? 'person' : 'people'}`, memberCount: members },
+          dueDate: r.dueDate ? r.dueDate.toISOString().slice(0, 10) : null,
+          completionPct: members ? Math.round((completed / members) * 100) : 0,
+          overdueCount,
+          status:
+            overdueCount > 0 ? ('overdue' as const) : completed === members ? ('completed' as const) : !r.dueDate ? ('no_due_date' as const) : ('on_track' as const),
+          createdAt: r.createdAt.toISOString(),
+        };
+      }),
+      total,
+      page,
+      pageSize,
+    };
   }
 
   async findOne(ability: AppAbility, id: string) {

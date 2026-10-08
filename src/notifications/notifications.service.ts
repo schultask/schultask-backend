@@ -6,7 +6,6 @@ import { MailService } from '../mail/mail.service';
 import { PrismaService } from '../prisma/prisma.service';
 
 const WINDOW_DAYS = 30;
-const DUE_SOON_DAYS = 3;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 export type NewNotification = {
@@ -115,14 +114,13 @@ export class NotificationsService {
     await this.create([{ orgId, userId, type: 'certificate_ready', course, link: `/courses/${enrollmentId}/complete` }]);
   }
 
-  // Daily: due within three days -> due_soon, past due and unfinished ->
-  // overdue. One notification per assignment due date, however often this runs.
+  // Daily: within the assignment's reminder window -> due_soon, past due and
+  // unfinished -> overdue. One notification per assignment due date, however often this runs.
   @Cron('0 7 * * *')
   async sendDueReminders() {
     const today = new Date(new Date().toISOString().slice(0, 10));
-    const horizon = new Date(today.getTime() + DUE_SOON_DAYS * DAY_MS);
     const targets = await this.prisma.assignmentTarget.findMany({
-      where: { assignment: { dueDate: { not: null, lte: horizon } }, user: { deletedAt: null } },
+      where: { assignment: { dueDate: { not: null } }, user: { deletedAt: null } },
       include: { assignment: { include: { course: { select: { id: true, title: true } } } } },
     });
     if (targets.length === 0) return;
@@ -136,10 +134,13 @@ export class NotificationsService {
     for (const { userId, assignment } of targets) {
       const enrollment = byPair.get(`${userId}:${assignment.courseId}`);
       if (!enrollment || enrollment.status === 'completed' || !assignment.dueDate) continue;
+      const daysLeft = Math.round((assignment.dueDate.getTime() - today.getTime()) / DAY_MS);
+      const overdue = daysLeft < 0;
+      if (!overdue && (assignment.remindDaysBefore === null || daysLeft > assignment.remindDaysBefore)) continue;
       entries.push({
         orgId: assignment.orgId,
         userId,
-        type: assignment.dueDate < today ? 'overdue' : 'due_soon',
+        type: overdue ? 'overdue' : 'due_soon',
         course: assignment.course,
         dueDate: assignment.dueDate,
         link: `/courses/${enrollment.id}`,

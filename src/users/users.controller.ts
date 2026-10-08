@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { accessibleBy } from '@casl/prisma';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { AbilityGuard } from '../casl/ability.guard';
@@ -8,31 +8,52 @@ import { PrismaService } from '../prisma/prisma.service';
 import { CurrentUser, CurrentUserPayload } from '../auth/current-user.decorator';
 import { UsersService } from './users.service';
 import { InviteUserDto } from './dto/invite-user.dto';
+import { CreateTeamDto } from './dto/create-team.dto';
+import { ListUsersDto } from './dto/list-users.dto';
+import { PeopleService } from './people.service';
 
-@Controller('users')
+@Controller()
 @UseGuards(JwtAuthGuard, AbilityGuard)
 export class UsersController {
   constructor(
     private readonly prisma: PrismaService,
     private readonly users: UsersService,
+    private readonly people: PeopleService,
   ) {}
 
   // Org-scoping proof: the `read`/`User` ability carries `{ orgId }` as a
   // condition (see CaslAbilityFactory), and accessibleBy() turns that
   // straight into this query's Prisma `where` — the same CASL check that
   // gates access to the endpoint is what scopes the rows it returns.
-  @Get()
+  @Get('users')
   @CheckAbility('read', 'User')
-  async findAll(@Req() req: { ability: AppAbility }) {
+  async findAll(
+    @Req() req: { ability: AppAbility },
+    @CurrentUser() user: CurrentUserPayload,
+    @Query() query: ListUsersDto,
+  ) {
+    if (query.page !== undefined || query.q || query.teamId || query.role) return this.people.list(user.orgId, query);
     return this.prisma.user.findMany({
       where: accessibleBy(req.ability, 'read').User,
       select: { id: true, name: true, email: true, createdAt: true },
     });
   }
 
-  @Post()
+  @Post('users')
   @CheckAbility('invite', 'User')
   invite(@CurrentUser() user: CurrentUserPayload, @Body() dto: InviteUserDto) {
     return this.users.invite(user.orgId, dto);
+  }
+
+  @Get('teams')
+  @CheckAbility('read', 'User')
+  teams(@CurrentUser() user: CurrentUserPayload) {
+    return this.people.teams(user.orgId);
+  }
+
+  @Post('teams')
+  @CheckAbility('invite', 'User')
+  createTeam(@CurrentUser() user: CurrentUserPayload, @Body() dto: CreateTeamDto) {
+    return this.people.createTeam(user.orgId, dto);
   }
 }
