@@ -19,6 +19,10 @@ model Organization {
   learningEvents   LearningEvent[]
   dailyActiveUsers DailyActiveUsers[]
   invites          Invite[]
+  certificates     Certificate[]
+  // Printed on certificates; edited in company settings.
+  signerName       String?            @map("signer_name")
+  signerTitle      String?            @map("signer_title")
 
   @@map("organizations")
 }
@@ -40,6 +44,7 @@ model User {
   learningEvents     LearningEvent[]
   sentInvites        Invite[]
   lessonNotes        LessonNote[]
+  certificates       Certificate[]
 
   // Global, not per-org: signup/login look up a user by email alone (one
   // email = one account, ever), so the constraint has to match that or the
@@ -117,24 +122,29 @@ enum Difficulty {
 }
 
 model Course {
-  id               String         @id @default(uuid())
-  orgId            String         @map("org_id")
-  title            String
-  description      String?
-  status           CourseStatus   @default(draft)
-  aiGenerated      Boolean        @default(false) @map("ai_generated")
-  thumbnailKey     String?        @map("thumbnail_key")
+  id                     String         @id @default(uuid())
+  orgId                  String         @map("org_id")
+  title                  String
+  description            String?
+  status                 CourseStatus   @default(draft)
+  aiGenerated            Boolean        @default(false) @map("ai_generated")
+  thumbnailKey           String?        @map("thumbnail_key")
   // Catalogue facts the learner UI shows on every card and on the course
   // hero. Authored in the builder; module/lesson counts and total duration
   // are derived from the content, never stored.
-  category         CourseCategory @default(data_protection)
-  difficulty       Difficulty     @default(beginner)
-  languages        String[]       @default(["en"])
-  topicTags        String[]       @default([]) @map("topic_tags")
-  learningOutcomes String[]       @default([]) @map("learning_outcomes")
-  createdBy        String         @map("created_by")
-  createdAt        DateTime       @default(now()) @map("created_at")
-  updatedAt        DateTime       @updatedAt @map("updated_at")
+  category               CourseCategory @default(data_protection)
+  difficulty             Difficulty     @default(beginner)
+  languages              String[]       @default(["en"])
+  topicTags              String[]       @default([]) @map("topic_tags")
+  learningOutcomes       String[]       @default([]) @map("learning_outcomes")
+  // Bumped when published content changes in a way that needs a new
+  // certificate; stamped on each certificate.
+  version                Int            @default(1)
+  // Months a certificate stays valid after completion; null = never expires.
+  certificateValidMonths Int?           @default(12) @map("certificate_valid_months")
+  createdBy              String         @map("created_by")
+  createdAt              DateTime       @default(now()) @map("created_at")
+  updatedAt              DateTime       @updatedAt @map("updated_at")
 
   organization    Organization            @relation(fields: [orgId], references: [id])
   creator         User                    @relation(fields: [createdBy], references: [id])
@@ -269,6 +279,8 @@ model Enrollment {
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
   course Course @relation(fields: [courseId], references: [id], onDelete: Cascade)
 
+  certificate Certificate?
+
   @@unique([userId, courseId])
   @@map("enrollments")
 }
@@ -380,4 +392,37 @@ model LessonNote {
 
   @@id([userId, lessonId])
   @@map("lesson_notes")
+}
+
+// Proof of training. Everything printed on it is copied here at issue time,
+// so it stays verifiable and unchanged after the course is edited or the
+// account is deleted (userId then becomes null and the holder name is no
+// longer shown). The id doubles as the public verify code.
+model Certificate {
+  id              String    @id // "SCH-2026-04817"
+  orgId           String    @map("org_id")
+  userId          String?   @map("user_id")
+  enrollmentId    String?   @unique @map("enrollment_id")
+  holderName      String    @map("holder_name")
+  courseId        String    @map("course_id")
+  courseTitle     String    @map("course_title")
+  courseVersion   Int       @map("course_version")
+  moduleCount     Int       @map("module_count")
+  durationMinutes Int       @map("duration_minutes")
+  quizScorePct    Int?      @map("quiz_score_pct")
+  completedAt     DateTime  @map("completed_at") @db.Date
+  validUntil      DateTime? @map("valid_until") @db.Date
+  signerName      String    @map("signer_name")
+  signerTitle     String    @map("signer_title")
+  revokedAt       DateTime? @map("revoked_at")
+  revokedReason   String?   @map("revoked_reason")
+  createdAt       DateTime  @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [orgId], references: [id])
+  user         User?        @relation(fields: [userId], references: [id], onDelete: SetNull)
+  enrollment   Enrollment?  @relation(fields: [enrollmentId], references: [id], onDelete: SetNull)
+
+  @@index([orgId])
+  @@index([userId])
+  @@map("certificates")
 }

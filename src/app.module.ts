@@ -15,6 +15,7 @@ import { AnalyticsModule } from './analytics/analytics.module';
 import { AiModule } from './ai/ai.module';
 import { ExportModule } from './export/export.module';
 import { InvitesModule } from './invites/invites.module';
+import { CertificatesModule } from './certificates/certificates.module';
 
 @Module({
   imports: [
@@ -45,6 +46,7 @@ import { InvitesModule } from './invites/invites.module';
     AiModule,
     ExportModule,
     InvitesModule,
+    CertificatesModule,
   ],
   controllers: [HealthController],
 })
