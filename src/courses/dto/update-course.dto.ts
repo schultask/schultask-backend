@@ -1,6 +1,7 @@
 import { IsOptional, IsString, MinLength } from 'class-validator';
+import { CourseFieldsDto } from './course-fields';
 
-export class UpdateCourseDto {
+export class UpdateCourseDto extends CourseFieldsDto {
   @IsOptional()
   @IsString()
   @MinLength(1)

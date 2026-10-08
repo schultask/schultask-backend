@@ -40,7 +40,7 @@ export class CoursesService {
 
   async create(orgId: string, userId: string, dto: CreateCourseDto) {
     return this.prisma.course.create({
-      data: { orgId, createdBy: userId, title: dto.title, description: dto.description },
+      data: { orgId, createdBy: userId, ...dto },
     });
   }
 
@@ -166,7 +166,7 @@ export class CoursesService {
   async createLesson(ability: AppAbility, moduleId: string, dto: CreateLessonDto) {
     await this.findModuleOrThrow(ability, moduleId, 'update');
     return this.prisma.lesson.create({
-      data: { moduleId, title: dto.title, sortOrder: dto.sortOrder ?? 0 },
+      data: { moduleId, ...dto, sortOrder: dto.sortOrder ?? 0 },
       include: { blocks: true },
     });
   }

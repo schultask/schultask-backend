@@ -39,6 +39,7 @@ model User {
   enrollments        Enrollment[]
   learningEvents     LearningEvent[]
   sentInvites        Invite[]
+  lessonNotes        LessonNote[]
 
   // Global, not per-org: signup/login look up a user by email alone (one
   // email = one account, ever), so the constraint has to match that or the
@@ -101,17 +102,39 @@ enum CourseStatus {
   published
 }
 
+enum CourseCategory {
+  data_protection
+  security
+  safety
+  ai_at_work
+  hr_and_law
+}
+
+enum Difficulty {
+  beginner
+  intermediate
+  advanced
+}
+
 model Course {
-  id           String       @id @default(uuid())
-  orgId        String       @map("org_id")
-  title        String
-  description  String?
-  status       CourseStatus @default(draft)
-  aiGenerated  Boolean      @default(false) @map("ai_generated")
-  thumbnailKey String?      @map("thumbnail_key")
-  createdBy    String       @map("created_by")
-  createdAt    DateTime     @default(now()) @map("created_at")
-  updatedAt    DateTime     @updatedAt @map("updated_at")
+  id               String         @id @default(uuid())
+  orgId            String         @map("org_id")
+  title            String
+  description      String?
+  status           CourseStatus   @default(draft)
+  aiGenerated      Boolean        @default(false) @map("ai_generated")
+  thumbnailKey     String?        @map("thumbnail_key")
+  // Catalogue facts the learner UI shows on every card and on the course
+  // hero. Authored in the builder; module/lesson counts and total duration
+  // are derived from the content, never stored.
+  category         CourseCategory @default(data_protection)
+  difficulty       Difficulty     @default(beginner)
+  languages        String[]       @default(["en"])
+  topicTags        String[]       @default([]) @map("topic_tags")
+  learningOutcomes String[]       @default([]) @map("learning_outcomes")
+  createdBy        String         @map("created_by")
+  createdAt        DateTime       @default(now()) @map("created_at")
+  updatedAt        DateTime       @updatedAt @map("updated_at")
 
   organization    Organization            @relation(fields: [orgId], references: [id])
   creator         User                    @relation(fields: [createdBy], references: [id])
@@ -153,13 +176,19 @@ enum LessonContentType {
 // exactly one. See PROGRESS.md's lesson-blocks entry for the migration
 // that split this out of a single-content-column Lesson.
 model Lesson {
-  id        String @id @default(uuid())
-  moduleId  String @map("module_id")
-  title     String
-  sortOrder Int    @default(0) @map("sort_order")
+  id              String   @id @default(uuid())
+  moduleId        String   @map("module_id")
+  title           String
+  sortOrder       Int      @default(0) @map("sort_order")
+  // Authored estimate in whole minutes; a course's duration is the sum.
+  durationMinutes Int      @default(5) @map("duration_minutes")
+  // Optional lessons don't count toward completion or the certificate.
+  required        Boolean  @default(true)
+  tags            String[] @default([])
 
   module Module        @relation(fields: [moduleId], references: [id], onDelete: Cascade)
   blocks LessonBlock[]
+  notes  LessonNote[]
 
   @@map("lessons")
 }
@@ -336,4 +365,19 @@ model Invite {
 
   @@index([orgId, email])
   @@map("invites")
+}
+
+// A learner's private note on a lesson (one per user and lesson). Never
+// shown to admins.
+model LessonNote {
+  userId    String   @map("user_id")
+  lessonId  String   @map("lesson_id")
+  body      String
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lesson Lesson @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+
+  @@id([userId, lessonId])
+  @@map("lesson_notes")
 }

@@ -1,6 +1,7 @@
 import { IsInt, IsOptional, IsString, MinLength } from 'class-validator';
+import { LessonFieldsDto } from './lesson-fields';
 
-export class CreateLessonDto {
+export class CreateLessonDto extends LessonFieldsDto {
   @IsString()
   @MinLength(1)
   title!: string;
