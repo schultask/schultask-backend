@@ -1,5 +1,5 @@
 import { CourseCategory, Difficulty } from '@prisma/client';
-import { ArrayMaxSize, IsArray, IsEnum, IsIn, IsOptional, IsString, MinLength } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsEnum, IsIn, IsInt, IsOptional, IsString, Max, Min, MinLength, ValidateIf } from 'class-validator';
 
 // Catalogue facts shared by create and update (see Course in schema.prisma).
 export class CourseFieldsDto {
@@ -10,6 +10,14 @@ export class CourseFieldsDto {
   @IsOptional()
   @IsEnum(Difficulty)
   difficulty?: Difficulty;
+
+  // null = certificates never expire
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsInt()
+  @Min(1)
+  @Max(120)
+  certificateValidMonths?: number | null;
 
   @IsOptional()
   @IsArray()

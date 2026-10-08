@@ -1,13 +1,15 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { accessibleBy } from '@casl/prisma';
-import { EnrollmentStatus, Prisma } from '@prisma/client';
+import { EnrollmentStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { CoursesService } from '../courses/courses.service';
 import { StorageService } from '../storage/storage.service';
+import { CertificatesService } from '../certificates/certificates.service';
 import { AppAbility } from '../casl/casl-ability.factory';
 import { CreateAssignmentDto } from './dto/create-assignment.dto';
 import { UpdateProgressDto } from './dto/update-progress.dto';
 import { SubmitQuizDto } from './dto/submit-quiz.dto';
+import { courseTreeInclude, loadLearnerActivity } from './learner-activity';
 import { AnswerQuestionDto } from './dto/answer-question.dto';
 import {
   certificateInfo,
@@ -43,6 +45,7 @@ export class AssignmentsService {
     private readonly prisma: PrismaService,
     private readonly courses: CoursesService,
     private readonly storage: StorageService,
+    private readonly certificates: CertificatesService,
   ) {}
 
   // Two ids cross an org boundary here — the course and every target user —
@@ -118,44 +121,6 @@ export class AssignmentsService {
     });
   }
 
-  private readonly courseInclude = {
-    modules: {
-      orderBy: { sortOrder: 'asc' },
-      include: {
-        lessons: {
-          orderBy: { sortOrder: 'asc' },
-          include: { blocks: { orderBy: { sortOrder: 'asc' } } },
-        },
-      },
-    },
-  } satisfies Prisma.CourseInclude;
-
-  // Lessons the learner finished (from the lesson_completed events the player
-  // emits) and how many times they submitted each quiz block, for the given
-  // courses. One query each, whatever the number of courses.
-  private async learnerActivity(userId: string, courses: CourseTree[]) {
-    const lessonIds = courses.flatMap((c) => c.modules.flatMap((m) => m.lessons.map((l) => l.id)));
-    const blockIds = courses.flatMap((c) =>
-      c.modules.flatMap((m) => m.lessons.flatMap((l) => l.blocks.filter((b) => b.type === 'quiz').map((b) => b.id))),
-    );
-    const [completedRows, attemptRows] = await Promise.all([
-      this.prisma.learningEvent.findMany({
-        where: { userId, verb: 'lesson_completed', objectType: 'lesson', objectId: { in: lessonIds } },
-        distinct: ['objectId'],
-        select: { objectId: true },
-      }),
-      this.prisma.learningEvent.groupBy({
-        by: ['objectId'],
-        where: { userId, verb: 'quiz_submitted', objectId: { in: blockIds } },
-        _count: { _all: true },
-      }),
-    ]);
-    return {
-      completed: new Set(completedRows.map((r) => r.objectId)),
-      attempts: new Map(attemptRows.map((r) => [r.objectId, r._count._all])),
-    };
-  }
-
   // Due date and assigner come from the assignments that target this learner
   // (earliest due date wins; the newest assignment names the assigner). A
   // course with no assignment was chosen by the learner: required = false.
@@ -184,13 +149,14 @@ export class AssignmentsService {
   async findMyEnrollments(userId: string) {
     const enrollments = await this.prisma.enrollment.findMany({
       where: { userId },
-      include: { course: { include: this.courseInclude } },
+      include: { course: { include: courseTreeInclude } },
       orderBy: { startedAt: 'desc' },
     });
     const courses = enrollments.map((e) => e.course);
-    const [activity, assigned] = await Promise.all([
-      this.learnerActivity(userId, courses),
+    const [activity, assigned, certs] = await Promise.all([
+      loadLearnerActivity(this.prisma, userId, courses),
       this.assignmentInfo(userId, courses.map((c) => c.id)),
+      this.certificates.certificateIdsFor(enrollments.map((e) => e.id)),
     ]);
 
     return enrollments.map(({ course, ...enrollment }) => {
@@ -205,9 +171,9 @@ export class AssignmentsService {
         completedLessonCount: progress.completedLessonCount,
         nextLesson: progress.nextLesson,
         modules: progress.modules,
-        certificateId: null,
+        certificateId: certs.get(enrollment.id)?.id ?? null,
         required: !!assignment,
-        certificateValidUntil: null,
+        certificateValidUntil: toIsoDate(certs.get(enrollment.id)?.validUntil ?? null),
       };
     });
   }
@@ -221,13 +187,13 @@ export class AssignmentsService {
   async findEnrollmentCourse(userId: string, enrollmentId: string) {
     const enrollment = await this.prisma.enrollment.findFirst({
       where: { id: enrollmentId, userId },
-      include: { course: { include: this.courseInclude } },
+      include: { course: { include: courseTreeInclude } },
     });
     if (!enrollment) throw new NotFoundException('Enrollment not found');
     const course = enrollment.course;
 
     const [activity, assigned, author] = await Promise.all([
-      this.learnerActivity(userId, [course]),
+      loadLearnerActivity(this.prisma, userId, [course]),
       this.assignmentInfo(userId, [course.id]),
       this.prisma.user.findUniqueOrThrow({ where: { id: course.createdBy }, select: { id: true, name: true } }),
     ]);
@@ -445,7 +411,7 @@ export class AssignmentsService {
           ? EnrollmentStatus.in_progress
           : EnrollmentStatus.not_started;
 
-    return this.prisma.enrollment.update({
+    const updated = await this.prisma.enrollment.update({
       where: { id: enrollmentId },
       data: {
         progressPct: dto.progressPct,
@@ -454,6 +420,10 @@ export class AssignmentsService {
         completedAt: status === EnrollmentStatus.completed ? (enrollment.completedAt ?? now) : null,
       },
     });
+
+    // Reaching 100% is when a certificate becomes due (if its conditions hold).
+    if (status === EnrollmentStatus.completed) await this.certificates.issueIfEligible(enrollmentId);
+    return updated;
   }
 
   // Manager/admin view of who's enrolled in a course — scoped by resolving

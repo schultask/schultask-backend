@@ -1,0 +1,60 @@
+import type { Prisma } from '@prisma/client';
+import type { PrismaService } from '../prisma/prisma.service';
+import type { CourseTree } from './learner-course';
+
+export const courseTreeInclude = {
+  modules: {
+    orderBy: { sortOrder: 'asc' },
+    include: {
+      lessons: {
+        orderBy: { sortOrder: 'asc' },
+        include: { blocks: { orderBy: { sortOrder: 'asc' } } },
+      },
+    },
+  },
+} satisfies Prisma.CourseInclude;
+
+// Lessons the learner finished (from the lesson_completed events the player
+// emits) and how many times they submitted each quiz block, for the given
+// courses. One query each, whatever the number of courses.
+export async function loadLearnerActivity(prisma: PrismaService, userId: string, courses: CourseTree[]) {
+  const lessonIds = courses.flatMap((c) => c.modules.flatMap((m) => m.lessons.map((l) => l.id)));
+  const blockIds = courses.flatMap((c) =>
+    c.modules.flatMap((m) => m.lessons.flatMap((l) => l.blocks.filter((b) => b.type === 'quiz').map((b) => b.id))),
+  );
+  const [completedRows, attemptRows] = await Promise.all([
+    prisma.learningEvent.findMany({
+      where: { userId, verb: 'lesson_completed', objectType: 'lesson', objectId: { in: lessonIds } },
+      distinct: ['objectId'],
+      select: { objectId: true },
+    }),
+    prisma.learningEvent.groupBy({
+      by: ['objectId'],
+      where: { userId, verb: 'quiz_submitted', objectId: { in: blockIds } },
+      _count: { _all: true },
+    }),
+  ]);
+  return {
+    completed: new Set(completedRows.map((r) => r.objectId)),
+    attempts: new Map(attemptRows.map((r) => [r.objectId, r._count._all])),
+  };
+}
+
+// Consecutive days, ending today (or yesterday if nothing happened yet
+// today), on which the learner has at least one learning event.
+export async function streakDays(prisma: PrismaService, userId: string) {
+  const since = new Date(Date.now() - 400 * 24 * 60 * 60 * 1000);
+  const events = await prisma.learningEvent.findMany({
+    where: { userId, createdAt: { gte: since } },
+    select: { createdAt: true },
+  });
+  const days = new Set(events.map((e) => e.createdAt.toISOString().slice(0, 10)));
+  const cursor = new Date();
+  if (!days.has(cursor.toISOString().slice(0, 10))) cursor.setUTCDate(cursor.getUTCDate() - 1);
+  let streak = 0;
+  while (days.has(cursor.toISOString().slice(0, 10))) {
+    streak++;
+    cursor.setUTCDate(cursor.getUTCDate() - 1);
+  }
+  return streak;
+}
