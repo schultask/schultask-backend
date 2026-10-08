@@ -67,6 +67,7 @@ export class AuthService {
         data: { orgId: org.id, email: dto.email, name: dto.name, passwordHash },
       });
       await tx.userRole.create({ data: { userId: created.id, roleId: adminRole.id } });
+      await tx.organization.update({ where: { id: org.id }, data: { ownerId: created.id } });
       return created;
     });
 

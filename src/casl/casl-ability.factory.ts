@@ -16,6 +16,7 @@ export type AppSubjects =
   | Subjects<{ User: User; Course: Course; Assignment: Assignment }>
   | 'Role'
   | 'Analytics'
+  | 'Company'
   | 'all';
 export type AppAbility = PrismaAbility<[string, AppSubjects]>;
 
@@ -33,6 +34,7 @@ const SCOPE_STRATEGY: Record<string, 'org' | 'org-or-null' | 'none'> = {
   assignment: 'org',
   role: 'org-or-null',
   analytics: 'none',
+  company: 'none',
 };
 
 function conditionsFor(resource: string, orgId: string): Record<string, unknown> | undefined {
@@ -64,6 +66,8 @@ function resourceToSubject(resource: string): AppSubjects {
       return 'Role';
     case 'analytics':
       return 'Analytics';
+    case 'company':
+      return 'Company';
     default:
       throw new Error(`Unknown permission resource: ${resource}`);
   }

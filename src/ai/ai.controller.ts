@@ -1,4 +1,4 @@
-import { Body, Controller, Get, NotFoundException, Param, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, ForbiddenException, Get, NotFoundException, Param, Post, Req, UseGuards } from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
@@ -7,6 +7,7 @@ import { CheckAbility } from '../casl/check-ability.decorator';
 import { AppAbility } from '../casl/casl-ability.factory';
 import { CurrentUser, CurrentUserPayload } from '../auth/current-user.decorator';
 import { CoursesService } from '../courses/courses.service';
+import { PrismaService } from '../prisma/prisma.service';
 import { AI_OUTLINE_QUEUE } from './ai.constants';
 import { GenerateOutlineDto } from './dto/generate-outline.dto';
 import { ChatDto } from './dto/chat.dto';
@@ -22,7 +23,14 @@ export class AiController {
     @InjectQueue(AI_OUTLINE_QUEUE) private readonly queue: Queue<GenerateOutlineJobData>,
     private readonly courses: CoursesService,
     private readonly openai: OpenAiService,
+    private readonly prisma: PrismaService,
   ) {}
+
+  // The company can switch AI drafting off (Data & privacy settings).
+  private async assertDraftingEnabled(orgId: string) {
+    const org = await this.prisma.organization.findUniqueOrThrow({ where: { id: orgId }, select: { aiDraftingEnabled: true } });
+    if (!org.aiDraftingEnabled) throw new ForbiddenException('AI drafting is switched off for this company');
+  }
 
   // @CheckAbility populates req.ability (AbilityGuard is a no-op without a
   // decorator — see its source); findCourseOrThrow then does the real,
@@ -35,7 +43,9 @@ export class AiController {
     @CurrentUser() user: CurrentUserPayload,
     @Body() dto: GenerateOutlineDto,
   ) {
-    await this.courses.findCourseOrThrow(req.ability, dto.courseId, 'update');
+    await this.assertDraftingEnabled(user.orgId);
+    const course = await this.courses.findCourseOrThrow(req.ability, dto.courseId, 'update');
+    await this.prisma.aiDraftLog.create({ data: { orgId: user.orgId, courseId: course.id, courseTitle: course.title, createdBy: user.id } });
     const job = await this.queue.add('generate', {
       orgId: user.orgId,
       courseId: dto.courseId,
@@ -49,7 +59,8 @@ export class AiController {
   // conversation state client-side, see AI Authoring's own comment). No
   // course scoping needed: this is a plain chat completion, not a write.
   @Post('chat')
-  async chat(@Body() dto: ChatDto) {
+  async chat(@CurrentUser() user: CurrentUserPayload, @Body() dto: ChatDto) {
+    await this.assertDraftingEnabled(user.orgId);
     const reply = await this.openai.chat(dto.messages);
     return { reply };
   }

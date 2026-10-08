@@ -6,6 +6,7 @@ import { createHash, randomBytes } from 'crypto';
 import { PasswordPolicyService } from '../auth/password-policy.service';
 import { SessionService } from '../auth/session.service';
 import { apiError } from '../common/api-error';
+import { CompanyService } from '../company/company.service';
 import { MailService } from '../mail/mail.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { AcceptInviteDto } from './dto/accept-invite.dto';
@@ -21,6 +22,7 @@ export class InvitesService {
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
     private readonly mail: MailService,
+    private readonly company: CompanyService,
     private readonly sessions: SessionService,
     private readonly passwords: PasswordPolicyService,
   ) {}
@@ -110,7 +112,7 @@ export class InvitesService {
       this.prisma.user.findUniqueOrThrow({ where: { id: invite.invitedById } }),
     ]);
     return {
-      company: { name: org.name, logoUrl: null },
+      company: { name: org.name, logoUrl: this.company.logoUrl(org) },
       inviter: { name: inviter.name },
       email: invite.email,
       role: invite.role,

@@ -5,6 +5,7 @@ import { randomInt } from 'crypto';
 import { courseTreeInclude, loadLearnerActivity, streakDays } from '../assignments/learner-activity';
 import { CourseTree, courseCard, isQuizContent } from '../assignments/learner-course';
 import { apiError } from '../common/api-error';
+import { CompanyService } from '../company/company.service';
 import { MailService } from '../mail/mail.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -40,6 +41,7 @@ export class CertificatesService {
     private readonly config: ConfigService,
     private readonly mail: MailService,
     private readonly notifications: NotificationsService,
+    private readonly company: CompanyService,
   ) {}
 
   statusOf(cert: Certificate): CertificateStatus {
@@ -66,7 +68,7 @@ export class CertificatesService {
       quizScorePct: cert.quizScorePct,
       completedAt: isoDate(cert.completedAt)!,
       validUntil: isoDate(cert.validUntil),
-      issuedBy: { companyName: org.name, signerName: cert.signerName, signerTitle: cert.signerTitle, logoUrl: null },
+      issuedBy: { companyName: org.name, signerName: cert.signerName, signerTitle: cert.signerTitle, logoUrl: this.company.logoUrl(org) },
       verifyUrl: this.verifyUrl(cert.id),
       status: this.statusOf(cert),
     };
@@ -163,9 +165,13 @@ export class CertificatesService {
     return cert;
   }
 
-  async publicVerification(id: string) {
+  // With the company's public verification switched off, only signed-in
+  // people from that company can open the page; everyone else sees a 404.
+  async publicVerification(id: string, viewerOrgId: string | null) {
     const cert = await this.prisma.certificate.findUnique({ where: { id }, include: { organization: true } });
-    if (!cert) throw new NotFoundException('Not Found');
+    if (!cert || (!cert.organization.publicCertificateVerification && viewerOrgId !== cert.orgId)) {
+      throw new NotFoundException('Not Found');
+    }
     return {
       id: cert.id,
       status: this.statusOf(cert),

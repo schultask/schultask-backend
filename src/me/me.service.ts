@@ -7,6 +7,7 @@ import type Redis from 'ioredis';
 import { SessionService } from '../auth/session.service';
 import { apiError } from '../common/api-error';
 import { rateLimit } from '../common/rate-limit';
+import { CompanyService } from '../company/company.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { REDIS_CLIENT } from '../redis/redis.module';
 import { DeleteMeDto } from './dto/delete-me.dto';
@@ -23,6 +24,7 @@ export class MeService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly sessions: SessionService,
+    private readonly company: CompanyService,
     @InjectQueue(DATA_EXPORT_QUEUE) private readonly exportQueue: Queue<{ userId: string }>,
     @Inject(REDIS_CLIENT) private readonly redis: Redis,
   ) {}
@@ -41,7 +43,7 @@ export class MeService {
       role: ROLE_ORDER.find((r) => names.includes(r)) ?? 'learner',
       language: user.language === 'de' ? ('de' as const) : ('en' as const),
       team: null, // arrives with teams
-      org: { id: user.organization.id, name: user.organization.name, logoUrl: null },
+      org: { id: user.organization.id, name: user.organization.name, logoUrl: this.company.logoUrl(user.organization) },
       leaderboardOptIn: user.leaderboardOptIn,
       notifications: {
         assignmentEmails: user.notifyAssignmentEmails,

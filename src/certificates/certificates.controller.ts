@@ -1,4 +1,6 @@
 import { Body, Controller, Get, HttpCode, Param, Post, Req, Res, UseGuards } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { JwtService } from '@nestjs/jwt';
 import { Inject } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import type Redis from 'ioredis';
@@ -16,6 +18,8 @@ export class CertificatesController {
   constructor(
     private readonly certificates: CertificatesService,
     private readonly abilities: CaslAbilityFactory,
+    private readonly jwt: JwtService,
+    private readonly config: ConfigService,
     @Inject(REDIS_CLIENT) private readonly redis: Redis,
   ) {}
 
@@ -55,7 +59,19 @@ export class CertificatesController {
   @Get('verify/:id')
   async verify(@Param('id') id: string, @Req() req: Request) {
     await rateLimit(this.redis, `verify:${req.ip}`, 60, 60);
-    return this.certificates.publicVerification(id);
+    return this.certificates.publicVerification(id, await this.viewerOrgId(req));
+  }
+
+  // Optional sign-in on a public route: a valid bearer token names the viewer's org.
+  private async viewerOrgId(req: Request) {
+    const header = req.headers.authorization;
+    if (!header?.startsWith('Bearer ')) return null;
+    try {
+      const payload = await this.jwt.verifyAsync<{ orgId: string }>(header.slice(7), { secret: this.config.getOrThrow<string>('JWT_SECRET') });
+      return payload.orgId;
+    } catch {
+      return null;
+    }
   }
 
   private async viewable(user: CurrentUserPayload, id: string) {

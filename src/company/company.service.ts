@@ -1,0 +1,168 @@
+import { HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { Cron } from '@nestjs/schedule';
+import type { Organization } from '@prisma/client';
+import { randomUUID } from 'crypto';
+import { apiError } from '../common/api-error';
+import { PrismaService } from '../prisma/prisma.service';
+import { StorageService } from '../storage/storage.service';
+import { UpdateCompanyDto } from './dto/update-company.dto';
+import { UpdatePrivacyDto } from './dto/update-privacy.dto';
+
+const MAX_LOGO_BYTES = 1024 * 1024;
+const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
+const MONTH_MS = 30 * 24 * 60 * 60 * 1000;
+
+const validTimeZone = (zone: string) => {
+  try {
+    new Intl.DateTimeFormat('en', { timeZone: zone });
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+@Injectable()
+export class CompanyService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly storage: StorageService,
+    private readonly config: ConfigService,
+  ) {}
+
+  // Public address of the company logo (it is not secret: it appears in
+  // emails and on the public verify page). The version query busts caches
+  // when the logo is replaced.
+  logoUrl(org: Pick<Organization, 'id' | 'logoKey' | 'logoUpdatedAt'>) {
+    if (!org.logoKey) return null;
+    const api = this.config.get<string>('API_PUBLIC_URL', 'http://localhost:3001');
+    return `${api}/company/logo/${org.id}?v=${org.logoUpdatedAt?.getTime() ?? 0}`;
+  }
+
+  private settings(org: Organization) {
+    return {
+      name: org.name,
+      logoUrl: this.logoUrl(org),
+      defaultLanguage: org.defaultLanguage === 'de' ? ('de' as const) : ('en' as const),
+      timeZone: org.timeZone,
+      contactEmail: org.contactEmail ?? '',
+      certificateSigner: { name: org.signerName ?? '', title: org.signerTitle ?? '' },
+      defaults: { remindersOn: org.defaultRemindersOn, quizPassMarkPct: org.defaultQuizPassMarkPct },
+    };
+  }
+
+  async get(orgId: string) {
+    return this.settings(await this.prisma.organization.findUniqueOrThrow({ where: { id: orgId } }));
+  }
+
+  async update(orgId: string, dto: UpdateCompanyDto) {
+    if (dto.timeZone !== undefined && !validTimeZone(dto.timeZone)) {
+      throw new BadRequestException('Unknown time zone');
+    }
+    const org = await this.prisma.organization.update({
+      where: { id: orgId },
+      data: {
+        name: dto.name?.trim(),
+        defaultLanguage: dto.defaultLanguage,
+        timeZone: dto.timeZone,
+        contactEmail: dto.contactEmail === undefined ? undefined : dto.contactEmail.trim() || null,
+        signerName: dto.certificateSigner?.name?.trim(),
+        signerTitle: dto.certificateSigner?.title?.trim(),
+        defaultRemindersOn: dto.defaults?.remindersOn,
+        defaultQuizPassMarkPct: dto.defaults?.quizPassMarkPct,
+      },
+    });
+    return this.settings(org);
+  }
+
+  async setLogo(orgId: string, file: Express.Multer.File) {
+    if (file.size > MAX_LOGO_BYTES) {
+      throw apiError(HttpStatus.PAYLOAD_TOO_LARGE, 'logo_too_large', 'The logo is larger than 1 MB.');
+    }
+    const isPng = file.mimetype === 'image/png' && file.buffer.subarray(0, 4).equals(PNG_MAGIC);
+    const isSvg = file.mimetype === 'image/svg+xml' && /<svg[\s>]/i.test(file.buffer.toString('utf8', 0, 2048));
+    if (!isPng && !isSvg) throw new BadRequestException('Use a PNG or SVG file.');
+
+    const org = await this.prisma.organization.findUniqueOrThrow({ where: { id: orgId } });
+    const key = `logos/${orgId}/${randomUUID()}.${isPng ? 'png' : 'svg'}`;
+    await this.storage.putObject(key, file.buffer, file.mimetype);
+    const updated = await this.prisma.organization.update({ where: { id: orgId }, data: { logoKey: key, logoUpdatedAt: new Date() } });
+    // Only after the row points at the new object, like course thumbnails.
+    if (org.logoKey) await this.storage.deleteObject(org.logoKey);
+    return { logoUrl: this.logoUrl(updated) };
+  }
+
+  async logoStream(orgId: string) {
+    const org = await this.prisma.organization.findUnique({ where: { id: orgId } });
+    if (!org?.logoKey) throw new NotFoundException('Not Found');
+    const [stream, contentType] = await Promise.all([this.storage.getObjectStream(org.logoKey), this.storage.getContentType(org.logoKey)]);
+    return { stream, contentType };
+  }
+
+  private privacy(org: Organization) {
+    const mode = this.config.get<string>('AI_PROVIDER_MODE') === 'eu_hosted' ? ('eu_hosted' as const) : ('test' as const);
+    return {
+      hosting: {
+        region: this.config.get<string>('HOSTING_REGION', 'Germany'),
+        processors: [
+          { name: 'Schultask hosting', purpose: 'Application and database', region: this.config.get<string>('HOSTING_REGION', 'Germany') },
+          { name: 'Email delivery', purpose: 'Assignment and reminder emails', region: 'EU' },
+        ],
+      },
+      aiProvider: { name: mode === 'eu_hosted' ? 'EU-hosted AI service' : 'Development AI service', mode },
+      retentionMonths: org.retentionMonths,
+      ai: { draftingEnabled: org.aiDraftingEnabled, uploadedDocumentsAllowed: org.aiUploadedDocumentsAllowed },
+      leaderboard: { enabled: org.leaderboardEnabled, policy: org.leaderboardPolicy },
+      publicCertificateVerification: org.publicCertificateVerification,
+    };
+  }
+
+  async getPrivacy(orgId: string) {
+    return this.privacy(await this.prisma.organization.findUniqueOrThrow({ where: { id: orgId } }));
+  }
+
+  async updatePrivacy(orgId: string, dto: UpdatePrivacyDto) {
+    const org = await this.prisma.organization.update({
+      where: { id: orgId },
+      data: {
+        retentionMonths: dto.retentionMonths,
+        aiDraftingEnabled: dto.ai?.draftingEnabled,
+        aiUploadedDocumentsAllowed: dto.ai?.uploadedDocumentsAllowed,
+        leaderboardEnabled: dto.leaderboard?.enabled,
+        leaderboardPolicy: dto.leaderboard?.policy,
+        publicCertificateVerification: dto.publicCertificateVerification,
+      },
+    });
+    return this.privacy(org);
+  }
+
+  async aiDraftsLog(orgId: string) {
+    const rows = await this.prisma.aiDraftLog.findMany({ where: { orgId }, orderBy: { createdAt: 'desc' }, take: 100 });
+    const names = new Map(
+      (await this.prisma.user.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.createdBy))] } }, select: { id: true, name: true } })).map((u) => [u.id, u.name]),
+    );
+    return rows.map((r) => ({
+      id: r.id,
+      courseId: r.courseId ?? '',
+      courseTitle: r.courseTitle,
+      createdAt: r.createdAt.toISOString(),
+      createdBy: names.get(r.createdBy) ?? 'Former member',
+      usedUploadedDocument: r.usedUploadedDocument,
+    }));
+  }
+
+  // Retention: past the company's retention window, what a learner answered
+  // and when they did it inside a lesson is dropped from old events (scores,
+  // answers, context). The fact that a lesson or course was completed stays,
+  // since progress and certificates depend on it.
+  @Cron('30 3 * * *')
+  async applyRetention() {
+    const orgs = await this.prisma.organization.findMany({ select: { id: true, retentionMonths: true } });
+    for (const org of orgs) {
+      const cutoff = new Date(Date.now() - org.retentionMonths * MONTH_MS);
+      await this.prisma.$executeRaw`UPDATE learning_events SET result = NULL, context = NULL
+        WHERE org_id = ${org.id} AND created_at < ${cutoff} AND (result IS NOT NULL OR context IS NOT NULL)`;
+    }
+  }
+}

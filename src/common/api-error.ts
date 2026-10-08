@@ -5,6 +5,8 @@ const STATUS_NAMES: Record<number, string> = {
   401: 'Unauthorized',
   409: 'Conflict',
   410: 'Gone',
+  403: 'Forbidden',
+  413: 'Payload Too Large',
   429: 'Too Many Requests',
 };
 
