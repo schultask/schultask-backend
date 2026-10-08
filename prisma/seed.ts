@@ -1,4 +1,5 @@
 import { PrismaClient } from '@prisma/client';
+import { seedCatalog } from './catalog-courses';
 
 const prisma = new PrismaClient();
 
@@ -82,6 +83,7 @@ async function main() {
   }
 
   console.log('Seeded permissions and system roles: admin, manager, learner');
+  await seedCatalog(prisma);
 }
 
 main()

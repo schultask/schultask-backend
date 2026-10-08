@@ -22,6 +22,7 @@ import { GamificationModule } from './gamification/gamification.module';
 import { CompanyModule } from './company/company.module';
 import { AuditModule } from './audit/audit.module';
 import { StudioModule } from './studio/studio.module';
+import { CatalogModule } from './catalog/catalog.module';
 
 @Module({
   imports: [
@@ -59,6 +60,7 @@ import { StudioModule } from './studio/studio.module';
     CompanyModule,
     AuditModule,
     StudioModule,
+    CatalogModule,
   ],
   controllers: [HealthController],
 })

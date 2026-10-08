@@ -8,6 +8,8 @@ datasource db {
 }
 
 model Organization {
+  // The one organization that holds the ready-made catalog courses. It has no real users.
+  isCatalog Boolean  @default(false) @map("is_catalog")
   id        String   @id @default(uuid())
   name      String
   createdAt DateTime @default(now()) @map("created_at")
@@ -197,6 +199,11 @@ model Course {
   publishedAt            DateTime?      @map("published_at")
   // Running AI draft job of this course; cleared when the job ends.
   aiJobId                String?        @map("ai_job_id")
+  // Catalog: the course this one was copied from (company copies), and, on
+  // catalog courses themselves, the license terms and when content was last checked.
+  copiedFromId           String?        @map("copied_from_id")
+  licenseTerms           String?        @map("license_terms")
+  reviewedOn             DateTime?      @map("reviewed_on")
   createdBy              String         @map("created_by")
   createdAt              DateTime       @default(now()) @map("created_at")
   updatedAt              DateTime       @updatedAt @map("updated_at")
@@ -208,6 +215,8 @@ model Course {
   enrollments     Enrollment[]
   completionStats CourseCompletionStats[]
 
+  // One company copy per catalog course.
+  @@unique([orgId, copiedFromId])
   @@map("courses")
 }
 
