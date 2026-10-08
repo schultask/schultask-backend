@@ -21,6 +21,7 @@ import { NotificationsModule } from './notifications/notifications.module';
 import { GamificationModule } from './gamification/gamification.module';
 import { CompanyModule } from './company/company.module';
 import { AuditModule } from './audit/audit.module';
+import { StudioModule } from './studio/studio.module';
 
 @Module({
   imports: [
@@ -57,6 +58,7 @@ import { AuditModule } from './audit/audit.module';
     GamificationModule,
     CompanyModule,
     AuditModule,
+    StudioModule,
   ],
   controllers: [HealthController],
 })

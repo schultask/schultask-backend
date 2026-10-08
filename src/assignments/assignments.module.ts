@@ -12,5 +12,6 @@ import { AssignmentsService } from './assignments.service';
   imports: [CaslModule, CoursesModule, CertificatesModule, NotificationsModule, CompanyModule],
   controllers: [AssignmentsController, EnrollmentsController],
   providers: [AssignmentsService],
+  exports: [AssignmentsService],
 })
 export class AssignmentsModule {}

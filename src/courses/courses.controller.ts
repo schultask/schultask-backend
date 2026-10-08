@@ -88,12 +88,6 @@ export class CoursesController {
     return this.courses.remove(req.ability, user, id);
   }
 
-  @Post(':id/publish')
-  @CheckAbility('publish', 'Course')
-  publish(@Req() req: AbilityRequest, @CurrentUser() user: CurrentUserPayload, @Param('id') id: string) {
-    return this.courses.publish(req.ability, user, id);
-  }
-
   @Post(':id/thumbnail')
   @CheckAbility('update', 'Course')
   @UseInterceptors(
