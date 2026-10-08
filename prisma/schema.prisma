@@ -12,28 +12,43 @@ model Organization {
   name      String
   createdAt DateTime @default(now()) @map("created_at")
 
-  users            User[]
-  roles            Role[]
-  courses          Course[]
-  assignments      Assignment[]
-  learningEvents   LearningEvent[]
-  dailyActiveUsers DailyActiveUsers[]
-  invites          Invite[]
-  certificates     Certificate[]
+  users              User[]
+  roles              Role[]
+  courses            Course[]
+  assignments        Assignment[]
+  learningEvents     LearningEvent[]
+  dailyActiveUsers   DailyActiveUsers[]
+  invites            Invite[]
+  certificates       Certificate[]
+  notifications      Notification[]
   // Printed on certificates; edited in company settings.
-  signerName       String?            @map("signer_name")
-  signerTitle      String?            @map("signer_title")
+  signerName         String?            @map("signer_name")
+  signerTitle        String?            @map("signer_title")
+  // Company setting (Data & privacy). "full_names" shows everyone's name,
+  // "initials_only" nobody's, "opt_in" only people who agreed.
+  leaderboardEnabled Boolean            @default(true) @map("leaderboard_enabled")
+  leaderboardPolicy  LeaderboardPolicy  @default(opt_in) @map("leaderboard_policy")
 
   @@map("organizations")
 }
 
 model User {
-  id           String   @id @default(uuid())
-  orgId        String   @map("org_id")
-  email        String
-  name         String
-  passwordHash String   @map("password_hash")
-  createdAt    DateTime @default(now()) @map("created_at")
+  id                     String    @id @default(uuid())
+  orgId                  String    @map("org_id")
+  email                  String
+  name                   String
+  passwordHash           String    @map("password_hash")
+  language               String    @default("en")
+  // Others see my full name on the leaderboard only if this is on (and the
+  // company policy is "opt_in"). Off by default.
+  leaderboardOptIn       Boolean   @default(false) @map("leaderboard_opt_in")
+  notifyAssignmentEmails Boolean   @default(true) @map("notify_assignment_emails")
+  notifyReminders        Boolean   @default(true) @map("notify_reminders")
+  notifyWeeklySummary    Boolean   @default(false) @map("notify_weekly_summary")
+  // Soft delete: the account stops working at once; a nightly job removes
+  // the row (and the learner's events) 30 days later. Certificates stay.
+  deletedAt              DateTime? @map("deleted_at")
+  createdAt              DateTime  @default(now()) @map("created_at")
 
   organization       Organization       @relation(fields: [orgId], references: [id])
   userRoles          UserRole[]
@@ -45,6 +60,7 @@ model User {
   sentInvites        Invite[]
   lessonNotes        LessonNote[]
   certificates       Certificate[]
+  notifications      Notification[]
 
   // Global, not per-org: signup/login look up a user by email alone (one
   // email = one account, ever), so the constraint has to match that or the
@@ -425,4 +441,41 @@ model Certificate {
   @@index([orgId])
   @@index([userId])
   @@map("certificates")
+}
+
+enum LeaderboardPolicy {
+  full_names
+  initials_only
+  opt_in
+}
+
+enum NotificationType {
+  assigned
+  due_soon
+  overdue
+  certificate_ready
+  course_published
+}
+
+// The bell menu. courseTitle is copied so the entry still reads right if
+// the course is renamed or removed. The unique key lets the daily reminder
+// job run repeatedly without duplicating due_soon/overdue entries.
+model Notification {
+  id          String           @id @default(uuid())
+  orgId       String           @map("org_id")
+  userId      String           @map("user_id")
+  type        NotificationType
+  courseId    String?          @map("course_id")
+  courseTitle String?          @map("course_title")
+  dueDate     DateTime?        @map("due_date") @db.Date
+  link        String
+  createdAt   DateTime         @default(now()) @map("created_at")
+  readAt      DateTime?        @map("read_at")
+
+  organization Organization @relation(fields: [orgId], references: [id])
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, type, courseId, dueDate])
+  @@index([userId, createdAt])
+  @@map("notifications")
 }
