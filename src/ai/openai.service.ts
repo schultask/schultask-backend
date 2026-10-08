@@ -1,10 +1,19 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import OpenAI from 'openai';
+import { GenerateOutlineSectionDto } from './dto/generate-outline.dto';
 
 export type GeneratedLesson = { title: string; body: string };
 export type GeneratedModule = { title: string; lessons: GeneratedLesson[] };
 export type GeneratedOutline = { modules: GeneratedModule[] };
+export type ChatMessage = { role: 'user' | 'assistant'; content: string };
+
+const AUTHORING_SYSTEM_PROMPT =
+  'You are an AI course-authoring interviewer for a corporate training platform. A subject-matter ' +
+  "expert is describing a course they want built — ask short, focused questions about the learners' " +
+  'audience, the goals, and the key topics/documents they want covered, one or two at a time, not a ' +
+  'long list at once. Once you have enough to draft a solid outline (usually after 3-5 exchanges), ' +
+  'say so plainly and tell them they can click "Generate course" — do not keep asking indefinitely.';
 
 const OUTLINE_SCHEMA = {
   type: 'object',
@@ -61,21 +70,39 @@ export class OpenAiService {
     return this.client;
   }
 
-  async generateOutline(title: string, description?: string): Promise<GeneratedOutline> {
+  async generateOutline(
+    title: string,
+    description?: string,
+    sections?: GenerateOutlineSectionDto[],
+  ): Promise<GeneratedOutline> {
+    const hasSections = sections && sections.length > 0;
+    const userContent = [
+      `Title: ${title}`,
+      description ? `Overview: ${description}` : null,
+      hasSections ? renderSectionsPrompt(sections!) : null,
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+
     const response = await this.getClient().chat.completions.create({
       model: this.config.get<string>('OPENAI_MODEL', 'gpt-4o-mini'),
       messages: [
         {
           role: 'system',
           content:
-            'You design corporate training course outlines. Given a course title and ' +
-            'optional description, produce 3-6 modules, each with 2-5 short lessons. ' +
+            'You design corporate training course outlines. Given a course title and an ' +
+            'optional overview, produce 3-6 modules, each with 2-5 short lessons. ' +
             "Each lesson's body should be 2-4 paragraphs of clear, practical training " +
-            'content a learner can read directly — not a placeholder or summary.',
+            'content a learner can read directly — not a placeholder or summary. If the ' +
+            'user message lists specific modules (and lessons) to use, follow that structure ' +
+            'closely: same number and order of modules, same titles where one is given (choose ' +
+            'a fitting title only where none was given), and one generated lesson per listed ' +
+            "lesson brief — still write each lesson's full body yourself from its brief, don't " +
+            'just restate the brief.',
         },
         {
           role: 'user',
-          content: description ? `Title: ${title}\nDescription: ${description}` : `Title: ${title}`,
+          content: userContent,
         },
       ],
       response_format: {
@@ -106,4 +133,49 @@ export class OpenAiService {
 
     return outline as GeneratedOutline;
   }
+
+  // Plain multi-turn completion, no JSON-schema constraint — this is the
+  // conversational AI Authoring interview, not outline generation. The
+  // caller (AiController.chat) is stateless: the full transcript comes in
+  // every call, so this method never sees or needs prior turns beyond what
+  // it's handed.
+  async chat(messages: ChatMessage[]): Promise<string> {
+    const response = await this.getClient().chat.completions.create({
+      model: this.config.get<string>('OPENAI_MODEL', 'gpt-4o-mini'),
+      messages: [{ role: 'system', content: AUTHORING_SYSTEM_PROMPT }, ...messages],
+    });
+
+    const content = response.choices[0]?.message?.content;
+    if (!content) throw new Error('OpenAI returned no chat reply');
+    return content;
+  }
+}
+
+// Turns the AI Generator page's module/lesson brief drafts into a numbered
+// outline the model can follow structurally — plain text, not JSON, since
+// this goes into a chat `content` string alongside the free-text overview,
+// not the (separately schema-constrained) response.
+function renderSectionsPrompt(sections: GenerateOutlineSectionDto[]): string {
+  const moduleLines = sections.map((section, i) => {
+    const heading = `${i + 1}. ${section.title?.trim() || '(untitled — choose a fitting title)'}`;
+    const brief = section.brief?.trim() ? `\n   Brief: ${section.brief.trim()}` : '';
+    const lessons = section.lessons ?? [];
+    const lessonLines = lessons.length
+      ? '\n' +
+        lessons
+          .map((lesson, j) => {
+            const lessonHeading = `   ${i + 1}.${j + 1} ${lesson.title?.trim() || '(untitled — choose a fitting title)'}`;
+            const lessonBrief = lesson.brief?.trim() ? ` — ${lesson.brief.trim()}` : '';
+            return `${lessonHeading}${lessonBrief}`;
+          })
+          .join('\n')
+      : '';
+    return `${heading}${brief}${lessonLines}`;
+  });
+
+  return (
+    'Use exactly this module structure (module number, optional title, optional brief, then its ' +
+    'listed lessons):\n' +
+    moduleLines.join('\n')
+  );
 }

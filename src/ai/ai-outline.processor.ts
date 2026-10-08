@@ -1,18 +1,25 @@
+import { NotFoundException } from '@nestjs/common';
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Job } from 'bullmq';
 import { PrismaService } from '../prisma/prisma.service';
 import { OpenAiService } from './openai.service';
 import { AI_OUTLINE_QUEUE } from './ai.constants';
+import { GenerateOutlineSectionDto } from './dto/generate-outline.dto';
 
 export type GenerateOutlineJobData = {
   orgId: string;
-  userId: string;
-  title: string;
+  courseId: string;
   description?: string;
+  sections?: GenerateOutlineSectionDto[];
 };
 
 export type GenerateOutlineJobResult = { courseId: string };
 
+// Appends generated modules to an existing course — it no longer creates
+// one. The course-builder's "AI Generator" card and the AI Authoring flow
+// both always operate on a course that already exists (created first via
+// the plain POST /courses path), matching elearnio's own KI Generator,
+// which runs inside a course rather than forking before one exists.
 @Processor(AI_OUTLINE_QUEUE)
 export class AiOutlineProcessor extends WorkerHost {
   constructor(
@@ -23,26 +30,33 @@ export class AiOutlineProcessor extends WorkerHost {
   }
 
   async process(job: Job<GenerateOutlineJobData>): Promise<GenerateOutlineJobResult> {
-    const { orgId, userId, title, description } = job.data;
-    const outline = await this.openai.generateOutline(title, description);
+    const { orgId, courseId, description, sections } = job.data;
+    // orgId is the queue-level cross-org boundary — matches every other
+    // job/analytics path that scopes off the JWT's orgId, not a request param.
+    const course = await this.prisma.course.findFirst({
+      where: { id: courseId, orgId },
+      include: { modules: true },
+    });
+    if (!course) throw new NotFoundException('Course not found');
 
-    const course = await this.prisma.course.create({
+    const outline = await this.openai.generateOutline(course.title, description, sections);
+    const sortOrderOffset = course.modules.length;
+
+    await this.prisma.course.update({
+      where: { id: courseId },
       data: {
-        orgId,
-        createdBy: userId,
-        title,
-        description,
         aiGenerated: true,
         modules: {
           create: outline.modules.map((module, moduleIndex) => ({
             title: module.title,
-            sortOrder: moduleIndex,
+            sortOrder: sortOrderOffset + moduleIndex,
             lessons: {
               create: module.lessons.map((lesson, lessonIndex) => ({
                 title: lesson.title,
-                contentType: 'text',
-                contentJson: { body: lesson.body },
                 sortOrder: lessonIndex,
+                blocks: {
+                  create: [{ type: 'text', contentJson: { body: lesson.body }, sortOrder: 0 }],
+                },
               })),
             },
           })),
@@ -50,6 +64,6 @@ export class AiOutlineProcessor extends WorkerHost {
       },
     });
 
-    return { courseId: course.id };
+    return { courseId };
   }
 }
