@@ -14,6 +14,7 @@ import { EventsModule } from './events/events.module';
 import { AnalyticsModule } from './analytics/analytics.module';
 import { AiModule } from './ai/ai.module';
 import { ExportModule } from './export/export.module';
+import { InvitesModule } from './invites/invites.module';
 
 @Module({
   imports: [
@@ -43,6 +44,7 @@ import { ExportModule } from './export/export.module';
     AnalyticsModule,
     AiModule,
     ExportModule,
+    InvitesModule,
   ],
   controllers: [HealthController],
 })
