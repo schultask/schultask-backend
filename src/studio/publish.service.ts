@@ -35,7 +35,7 @@ export class PublishService {
         const target =
           dto.visibility === 'teams'
             ? { teamIds: dto.teamIds }
-            : { userIds: (await this.prisma.user.findMany({ where: { orgId: actor.orgId, deletedAt: null }, select: { id: true } })).map((u) => u.id) };
+            : { userIds: (await this.prisma.user.findMany({ where: { orgId: actor.orgId, deletedAt: null, deactivatedAt: null }, select: { id: true } })).map((u) => u.id) };
         const assignment = await this.assignments.create(ability, actor.orgId, actor.id, { courseId: id, dueDate: dto.dueDate, ...target });
         emailedCount = assignment.targets.length;
       } catch (err) {

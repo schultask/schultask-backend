@@ -88,7 +88,7 @@ export class StudioService {
     const checks = qualityChecks(course);
     const card = courseCard(course);
     const [everyoneCount, teams] = await Promise.all([
-      this.prisma.user.count({ where: { orgId, deletedAt: null } }),
+      this.prisma.user.count({ where: { orgId, deletedAt: null, deactivatedAt: null } }),
       this.people.teams(orgId),
     ]);
     return {

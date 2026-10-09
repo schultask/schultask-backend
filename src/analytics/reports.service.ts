@@ -120,7 +120,7 @@ export class ReportsService {
 
     const enrollmentWhere: Prisma.EnrollmentWhereInput = {
       course: { orgId, ...(dto.courseId && { id: dto.courseId }) },
-      user: { deletedAt: null, ...(dto.teamId && { teamMemberships: { some: { teamId: dto.teamId } } }) },
+      user: { deletedAt: null, deactivatedAt: null, ...(dto.teamId && { teamMemberships: { some: { teamId: dto.teamId } } }) },
       ...(sinceDate && { OR: [{ startedAt: { gte: sinceDate } }, { completedAt: { gte: sinceDate } }] }),
     };
 

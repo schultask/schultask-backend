@@ -20,10 +20,10 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     });
   }
 
-  // A soft-deleted account stops working at once, not when its token expires.
+  // A soft-deleted or deactivated account stops working at once, not when its token expires.
   async validate(payload: JwtPayload) {
-    const user = await this.prisma.user.findUnique({ where: { id: payload.sub }, select: { deletedAt: true } });
-    if (!user || user.deletedAt) throw new UnauthorizedException();
+    const user = await this.prisma.user.findUnique({ where: { id: payload.sub }, select: { deletedAt: true, deactivatedAt: true } });
+    if (!user || user.deletedAt || user.deactivatedAt) throw new UnauthorizedException();
     return { id: payload.sub, orgId: payload.orgId };
   }
 }

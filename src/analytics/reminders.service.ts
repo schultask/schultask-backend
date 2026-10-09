@@ -26,7 +26,7 @@ export class RemindersService {
     const targets = await this.prisma.assignmentTarget.findMany({
       where: {
         assignment: { orgId, dueDate: { lt: today }, ...(dto.scope === 'people' && dto.courseId && { courseId: dto.courseId }) },
-        user: { deletedAt: null, ...(dto.scope === 'people' && { id: { in: dto.userIds ?? [] } }) },
+        user: { deletedAt: null, deactivatedAt: null, ...(dto.scope === 'people' && { id: { in: dto.userIds ?? [] } }) },
       },
       include: { user: { select: { email: true } }, assignment: { include: { course: { select: { id: true, title: true } } } } },
     });

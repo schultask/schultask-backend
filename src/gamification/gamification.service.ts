@@ -58,7 +58,7 @@ export class GamificationService {
     if (!org.leaderboardEnabled) throw new NotFoundException('Not Found');
 
     const users = await this.prisma.user.findMany({
-      where: { orgId, deletedAt: null },
+      where: { orgId, deletedAt: null, deactivatedAt: null },
       select: { id: true, name: true, leaderboardOptIn: true },
     });
     const points = await this.pointsFor(users.map((u) => u.id));

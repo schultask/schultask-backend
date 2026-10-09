@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
 import { accessibleBy } from '@casl/prisma';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { AbilityGuard } from '../casl/ability.guard';
@@ -8,6 +8,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { CurrentUser, CurrentUserPayload } from '../auth/current-user.decorator';
 import { UsersService } from './users.service';
 import { InviteUserDto } from './dto/invite-user.dto';
+import { UpdateUserDto } from './dto/update-user.dto';
 import { CreateTeamDto } from './dto/create-team.dto';
 import { SetTeamsDto } from './dto/set-teams.dto';
 import { ListUsersDto } from './dto/list-users.dto';
@@ -46,6 +47,34 @@ export class UsersController {
   @CheckAbility('invite', 'User')
   invite(@CurrentUser() user: CurrentUserPayload, @Body() dto: InviteUserDto) {
     return this.users.invite(user.orgId, user.id, dto);
+  }
+
+  @Patch('users/:id')
+  @HttpCode(204)
+  @CheckAbility('update', 'User')
+  update(@CurrentUser() user: CurrentUserPayload, @Param('id') id: string, @Body() dto: UpdateUserDto) {
+    return this.users.update(user.orgId, user.id, id, dto);
+  }
+
+  @Post('users/:id/deactivate')
+  @HttpCode(204)
+  @CheckAbility('update', 'User')
+  deactivate(@CurrentUser() user: CurrentUserPayload, @Param('id') id: string) {
+    return this.users.deactivate(user.orgId, user.id, id);
+  }
+
+  @Post('users/:id/reactivate')
+  @HttpCode(204)
+  @CheckAbility('update', 'User')
+  reactivate(@CurrentUser() user: CurrentUserPayload, @Param('id') id: string) {
+    return this.users.reactivate(user.orgId, user.id, id);
+  }
+
+  @Delete('users/:id')
+  @HttpCode(204)
+  @CheckAbility('delete', 'User')
+  remove(@CurrentUser() user: CurrentUserPayload, @Param('id') id: string) {
+    return this.users.remove(user.orgId, user.id, id);
   }
 
   @Get('teams')

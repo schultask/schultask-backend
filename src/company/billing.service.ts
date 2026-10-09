@@ -36,7 +36,7 @@ export class BillingService {
     const org = await this.ownedOrg(userId, orgId);
     const api = this.config.get<string>('API_PUBLIC_URL', 'http://localhost:3001');
     const [seatsUsed, addons, invoices] = await Promise.all([
-      this.prisma.user.count({ where: { orgId, deletedAt: null } }),
+      this.prisma.user.count({ where: { orgId, deletedAt: null, deactivatedAt: null } }),
       this.prisma.addon.findMany({ where: { orgId }, orderBy: { requestedAt: 'desc' } }),
       this.prisma.invoice.findMany({ where: { orgId }, orderBy: { issuedOn: 'desc' } }),
     ]);

@@ -66,8 +66,8 @@ export class AssignmentsService {
     }
 
     const [people, teamRows] = await Promise.all([
-      this.prisma.user.findMany({ where: { id: { in: personIds }, orgId, deletedAt: null }, select: { id: true, name: true } }),
-      this.prisma.team.findMany({ where: { id: { in: teamIds }, orgId }, include: { memberships: { where: { user: { deletedAt: null } }, select: { userId: true } } } }),
+      this.prisma.user.findMany({ where: { id: { in: personIds }, orgId, deletedAt: null, deactivatedAt: null }, select: { id: true, name: true } }),
+      this.prisma.team.findMany({ where: { id: { in: teamIds }, orgId }, include: { memberships: { where: { user: { deletedAt: null, deactivatedAt: null } }, select: { userId: true } } } }),
     ]);
     if (people.length !== personIds.length) {
       throw new BadRequestException('One or more target users are invalid for this organization');
@@ -126,7 +126,7 @@ export class AssignmentsService {
     people: { id: string; name: string }[],
     teams: { name: string; members: { id: string }[] }[],
   ) {
-    const orgSize = await this.prisma.user.count({ where: { orgId, deletedAt: null } });
+    const orgSize = await this.prisma.user.count({ where: { orgId, deletedAt: null, deactivatedAt: null } });
     if (targetIds.length === orgSize) return { kind: 'everyone' as const, label: 'Everyone' };
     if (teams.length === 1 && people.length === 0) return { kind: 'team' as const, label: teams[0].name };
 

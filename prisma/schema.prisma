@@ -83,6 +83,9 @@ model User {
   // Soft delete: the account stops working at once; a nightly job removes
   // the row (and the learner's events) 30 days later. Certificates stay.
   deletedAt              DateTime? @map("deleted_at")
+  // Deactivated by an admin: cannot sign in, gets no new assignments or
+  // emails, but history stays and the admin can switch the account back on.
+  deactivatedAt          DateTime? @map("deactivated_at")
   createdAt              DateTime  @default(now()) @map("created_at")
 
   organization       Organization       @relation(fields: [orgId], references: [id])

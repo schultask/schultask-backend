@@ -88,7 +88,7 @@ export class NotificationsService {
     compose: (userId: string) => { subject: string; text: string },
   ) {
     const users = await this.prisma.user.findMany({
-      where: { id: { in: userIds }, deletedAt: null, [pref]: true },
+      where: { id: { in: userIds }, deletedAt: null, deactivatedAt: null, [pref]: true },
       select: { id: true, email: true },
     });
     for (const user of users) await this.mail.send({ to: user.email, ...compose(user.id) });
@@ -120,7 +120,7 @@ export class NotificationsService {
   async sendDueReminders() {
     const today = new Date(new Date().toISOString().slice(0, 10));
     const targets = await this.prisma.assignmentTarget.findMany({
-      where: { assignment: { dueDate: { not: null } }, user: { deletedAt: null } },
+      where: { assignment: { dueDate: { not: null } }, user: { deletedAt: null, deactivatedAt: null } },
       include: { assignment: { include: { course: { select: { id: true, title: true } } } } },
     });
     if (targets.length === 0) return;

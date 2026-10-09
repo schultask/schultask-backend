@@ -103,6 +103,10 @@ export class AuthService {
     }
 
     await this.redis.del(failKey);
+    // Said only after the right password, so it reveals nothing to a guesser.
+    if (user.deactivatedAt) {
+      throw apiError(HttpStatus.FORBIDDEN, 'account_deactivated', 'Your account was switched off. Please ask your administrator.');
+    }
     return this.sessions.issue(user.id, user.orgId, dto.keepSignedIn);
   }
 
@@ -129,7 +133,7 @@ export class AuthService {
     if (!stored) {
       throw apiError(HttpStatus.GONE, 'magic_link_expired', 'This link expired. Request a new one.');
     }
-    const user = await this.prisma.user.findFirst({ where: { id: stored.data.userId, deletedAt: null } });
+    const user = await this.prisma.user.findFirst({ where: { id: stored.data.userId, deletedAt: null, deactivatedAt: null } });
     if (!user) {
       throw apiError(HttpStatus.GONE, 'magic_link_expired', 'This link expired. Request a new one.');
     }
@@ -160,7 +164,7 @@ export class AuthService {
 
     const passwordHash = await bcrypt.hash(password, 10);
     const user = await this.prisma.user
-      .update({ where: { id: stored.data.userId, deletedAt: null }, data: { passwordHash } })
+      .update({ where: { id: stored.data.userId, deletedAt: null, deactivatedAt: null }, data: { passwordHash } })
       .catch(() => null);
     if (!user) throw this.resetGone();
 
@@ -189,7 +193,7 @@ export class AuthService {
       // At most one email per address and kind per cooldown window; unknown addresses take the slot too, so behaviour matches.
       const fresh = await this.redis.set(`link-cooldown:${kind}:${email.toLowerCase()}`, '1', 'EX', RESEND_AFTER_SECONDS, 'NX');
       if (!fresh) return;
-      const user = await this.prisma.user.findFirst({ where: { email, deletedAt: null } });
+      const user = await this.prisma.user.findFirst({ where: { email, deletedAt: null, deactivatedAt: null } });
       if (!user) return;
       const token = await this.tokens.issue<UserTokenData>(kind, { userId: user.id }, ttlSeconds);
       const origin = this.config.get<string>('FRONTEND_ORIGIN', 'http://localhost:3000');

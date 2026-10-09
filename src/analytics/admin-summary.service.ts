@@ -64,11 +64,11 @@ export class AdminSummaryService {
 
     const [org, learnerCount, targets, publishedCourses, aiDraftsWaiting, onboarding, activeNow, activeBefore, newlyPublished] = await Promise.all([
       this.prisma.organization.findUniqueOrThrow({ where: { id: orgId } }),
-      this.prisma.user.count({ where: { orgId, deletedAt: null } }),
+      this.prisma.user.count({ where: { orgId, deletedAt: null, deactivatedAt: null } }),
       this.prisma.assignmentTarget.findMany({
         where: {
           assignment: { orgId, OR: [{ createdAt: { gte: quarterStart, lt: quarterEnd } }, { dueDate: { gte: quarterStart, lt: quarterEnd } }] },
-          user: { deletedAt: null },
+          user: { deletedAt: null, deactivatedAt: null },
         },
         include: { assignment: { select: { courseId: true, dueDate: true } } },
       }),
@@ -154,7 +154,7 @@ export class AdminSummaryService {
         select: { id: true, title: true, updatedAt: true },
       }),
       this.prisma.assignmentTarget.findMany({
-        where: { assignment: { orgId, dueDate: { lt: today, gte: since } }, user: { deletedAt: null } },
+        where: { assignment: { orgId, dueDate: { lt: today, gte: since } }, user: { deletedAt: null, deactivatedAt: null } },
         include: { user: { select: { name: true } }, assignment: { select: { courseId: true, dueDate: true, course: { select: { title: true } } } } },
         take: 50,
       }),

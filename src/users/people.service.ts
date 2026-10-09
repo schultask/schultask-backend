@@ -25,7 +25,7 @@ export class PeopleService {
     const teams = await this.prisma.team.findMany({
       where: { orgId },
       orderBy: { name: 'asc' },
-      include: { _count: { select: { memberships: { where: { user: { deletedAt: null } } } } } },
+      include: { _count: { select: { memberships: { where: { user: { deletedAt: null, deactivatedAt: null } } } } } },
     });
     return teams.map((t) => ({ id: t.id, name: t.name, memberCount: t._count.memberships }));
   }
@@ -76,7 +76,7 @@ export class PeopleService {
       orderBy: { name: 'asc' },
       skip: Math.min(offset, userTotal),
       take: PAGE_SIZE,
-      select: { id: true, name: true, email: true, teamMemberships: { select: { team: { select: { id: true, name: true } } }, orderBy: { team: { name: 'asc' } } }, userRoles: { select: { role: { select: { name: true } } } } },
+      select: { id: true, name: true, email: true, deactivatedAt: true, teamMemberships: { select: { team: { select: { id: true, name: true } } }, orderBy: { team: { name: 'asc' } } }, userRoles: { select: { role: { select: { name: true } } } } },
     });
     const inviteSlots = PAGE_SIZE - users.length;
     const invites =
@@ -112,7 +112,7 @@ export class PeopleService {
           // Individual results are for people allowed to see named results (FA3.2.5).
           avgProgressPct: !namedResults || progress.get(u.id) == null ? null : Math.round(progress.get(u.id)!),
           lastActiveAt: namedResults ? (lastActive.get(u.id)?.toISOString() ?? null) : null,
-          status: 'active' as const,
+          status: u.deactivatedAt ? ('deactivated' as const) : ('active' as const),
         })),
         ...invites.map((i) => ({
           id: i.id,

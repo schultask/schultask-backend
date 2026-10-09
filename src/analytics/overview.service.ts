@@ -52,7 +52,7 @@ export class OverviewService {
 
     const enrollmentWhere: Prisma.EnrollmentWhereInput = {
       course: { orgId, ...(query.courseId && { id: query.courseId }) },
-      user: { deletedAt: null, ...(query.teamId && { teamMemberships: { some: { teamId: query.teamId } } }) },
+      user: { deletedAt: null, deactivatedAt: null, ...(query.teamId && { teamMemberships: { some: { teamId: query.teamId } } }) },
     };
     const [enrollments, courses, teams, dau, active, previousActive, eventCount] = await Promise.all([
       this.prisma.enrollment.findMany({
@@ -65,7 +65,7 @@ export class OverviewService {
       }),
       this.prisma.team.findMany({
         where: { orgId },
-        include: { _count: { select: { memberships: { where: { user: { deletedAt: null } } } } } },
+        include: { _count: { select: { memberships: { where: { user: { deletedAt: null, deactivatedAt: null } } } } } },
         orderBy: { name: 'asc' },
       }),
       this.dailyActive(orgId, from, to, query.teamId),
