@@ -419,7 +419,9 @@ export class AssignmentsService {
         verb: 'quiz_submitted',
         objectType: 'lesson_block',
         objectId: blockId,
-        result: { scorePct, correctCount, totalCount, passed, attemptNumber },
+        // `questions` keeps only right or wrong per question (never the answer
+        // given); it feeds the question difficulty in course analytics.
+        result: { scorePct, correctCount, totalCount, passed, attemptNumber, questions: Object.fromEntries(questions.map((q) => [q.id, isQuestionCorrect(q, dto.answers[q.id])])) },
       },
     });
 

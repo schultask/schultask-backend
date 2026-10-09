@@ -1,7 +1,12 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { AppAbility } from '../casl/casl-ability.factory';
+import { isQuizContent } from '../assignments/learner-course';
 import { CoursesService } from '../courses/courses.service';
+
+// Below this many answers a question's result could point at one person, so
+// it is hidden from people who may not see named results (FA3.2.5).
+const MIN_ANSWERS_ANONYMOUS = 5;
 
 @Injectable()
 export class AnalyticsService {
@@ -73,6 +78,51 @@ export class AnalyticsService {
       completedCount: row.completedCount,
       avgProgressPct: row.avgProgressPct,
     }));
+  }
+
+  // Completion rate of the course and, for each quiz question, the share of
+  // answers that were right (FA3.2.6). Counts every submitted attempt.
+  async questionStats(ability: AppAbility, courseId: string, namedResults: boolean) {
+    await this.courses.findCourseOrThrow(ability, courseId, 'read');
+    const blocks = await this.prisma.lessonBlock.findMany({
+      where: { type: 'quiz', lesson: { module: { courseId } } },
+      select: { id: true, contentJson: true, sortOrder: true, lesson: { select: { id: true, title: true, sortOrder: true, module: { select: { sortOrder: true } } } } },
+    });
+    blocks.sort((a, b) => a.lesson.module.sortOrder - b.lesson.module.sortOrder || a.lesson.sortOrder - b.lesson.sortOrder || a.sortOrder - b.sortOrder);
+
+    const [events, enrollments, completed] = await Promise.all([
+      this.prisma.learningEvent.findMany({ where: { verb: 'quiz_submitted', objectId: { in: blocks.map((b) => b.id) } }, select: { objectId: true, result: true } }),
+      this.prisma.enrollment.count({ where: { courseId } }),
+      this.prisma.enrollment.count({ where: { courseId, status: 'completed' } }),
+    ]);
+    const tally = new Map<string, { right: number; total: number }>();
+    for (const { result } of events) {
+      const answers = (result as { questions?: Record<string, boolean> } | null)?.questions;
+      for (const [questionId, right] of Object.entries(answers ?? {})) {
+        const t = tally.get(questionId) ?? { right: 0, total: 0 };
+        t.total++;
+        if (right) t.right++;
+        tally.set(questionId, t);
+      }
+    }
+
+    const questions = blocks.flatMap((block) =>
+      (isQuizContent(block.contentJson) ? block.contentJson.questions : []).map((q) => {
+        const t = tally.get(q.id) ?? { right: 0, total: 0 };
+        const shown = t.total > 0 && (namedResults || t.total >= MIN_ANSWERS_ANONYMOUS);
+        const correctPct = shown ? Math.round((t.right / t.total) * 100) : null;
+        return {
+          questionId: q.id,
+          prompt: q.prompt,
+          lessonId: block.lesson.id,
+          lessonTitle: block.lesson.title,
+          answeredCount: t.total,
+          correctPct,
+          difficulty: correctPct === null ? null : correctPct >= 80 ? ('easy' as const) : correctPct >= 50 ? ('medium' as const) : ('hard' as const),
+        };
+      }),
+    );
+    return { courseId, enrolledCount: enrollments, completionRatePct: enrollments ? Math.round((completed / enrollments) * 100) : null, questions };
   }
 
   // Ownership-scoped (userId comes from the caller's own JWT, same as
