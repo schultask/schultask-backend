@@ -39,8 +39,9 @@ export class MeController {
   async download(@Param('token') token: string, @Res() res: Response) {
     const key = await this.me.exportKeyFor(token);
     if (!key) throw new NotFoundException('Not Found');
-    res.type('application/json');
-    res.setHeader('Content-Disposition', 'attachment; filename="schultask-data-export.json"');
+    const ext = key.endsWith('.zip') ? 'zip' : 'json';
+    res.type(ext === 'zip' ? 'application/zip' : 'application/json');
+    res.setHeader('Content-Disposition', `attachment; filename="schultask-data-export.${ext}"`);
     (await this.storage.getObjectStream(key)).pipe(res);
   }
 

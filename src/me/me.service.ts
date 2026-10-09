@@ -14,7 +14,7 @@ import { effectiveRole } from '../users/role-name';
 import { REDIS_CLIENT } from '../redis/redis.module';
 import { DeleteMeDto } from './dto/delete-me.dto';
 import { UpdateMeDto } from './dto/update-me.dto';
-import { DATA_EXPORT_QUEUE, EXPORT_LINK_DAYS, PURGE_AFTER_DAYS } from './me.constants';
+import { DATA_EXPORT_QUEUE, EXPORT_LINK_DAYS, exportLinkKey, PURGE_AFTER_DAYS } from './me.constants';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -78,7 +78,7 @@ export class MeService {
   }
 
   async exportKeyFor(token: string) {
-    return this.redis.get(`export:${createHash('sha256').update(token).digest('hex')}`);
+    return this.redis.get(exportLinkKey(createHash('sha256').update(token).digest('hex')));
   }
 
   // Soft delete: the account stops working now and is purged after

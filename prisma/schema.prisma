@@ -10,6 +10,9 @@ datasource db {
 model Organization {
   // The one organization that holds the ready-made catalog courses. It has no real users.
   isCatalog Boolean  @default(false) @map("is_catalog")
+  // Set when the owner deletes the company. Everyone is locked out at once;
+  // the purge job then removes all rows and files.
+  deletionRequestedAt DateTime? @map("deletion_requested_at")
   id        String   @id @default(uuid())
   name      String
   createdAt DateTime @default(now()) @map("created_at")

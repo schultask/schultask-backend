@@ -8,7 +8,7 @@ import { MailService } from '../mail/mail.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { REDIS_CLIENT } from '../redis/redis.module';
 import { StorageService } from '../storage/storage.service';
-import { DATA_EXPORT_QUEUE, EXPORT_LINK_DAYS } from './me.constants';
+import { DATA_EXPORT_QUEUE, EXPORT_LINK_DAYS, exportLinkKey } from './me.constants';
 
 // Builds the person's own data as one JSON file, stores it, and emails a
 // link that works for EXPORT_LINK_DAYS. Contains only what the person
@@ -52,7 +52,7 @@ export class DataExportProcessor extends WorkerHost {
     await this.storage.putObject(key, body, 'application/json');
 
     const token = randomBytes(32).toString('base64url');
-    await this.redis.set(`export:${createHash('sha256').update(token).digest('hex')}`, key, 'EX', EXPORT_LINK_DAYS * 24 * 3600);
+    await this.redis.set(exportLinkKey(createHash('sha256').update(token).digest('hex')), key, 'EX', EXPORT_LINK_DAYS * 24 * 3600);
     const api = this.config.get<string>('API_PUBLIC_URL', 'http://localhost:3001');
     await this.mail.send({
       to: user.email,

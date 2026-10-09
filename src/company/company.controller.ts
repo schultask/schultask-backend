@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Param, ParseIntPipe, Patch, Post, Query, Res, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, ParseIntPipe, Patch, Post, Query, Res, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import type { Response } from 'express';
 import { CurrentUser, CurrentUserPayload } from '../auth/current-user.decorator';
@@ -7,6 +7,8 @@ import { AbilityGuard } from '../casl/ability.guard';
 import { CheckAbility } from '../casl/check-ability.decorator';
 import { AuditService } from '../audit/audit.service';
 import { BillingService } from './billing.service';
+import { CompanyDataService } from './company-data.service';
+import { DeleteCompanyDto } from './dto/delete-company.dto';
 import { CompanyService } from './company.service';
 import { SeatRequestDto } from './dto/seat-request.dto';
 import { UpdateCompanyDto } from './dto/update-company.dto';
@@ -18,8 +20,24 @@ export class CompanyController {
   constructor(
     private readonly company: CompanyService,
     private readonly billing: BillingService,
+    private readonly data: CompanyDataService,
     private readonly audit: AuditService,
   ) {}
+
+  @Post('company/export')
+  @HttpCode(202)
+  @UseGuards(JwtAuthGuard, AbilityGuard)
+  @CheckAbility('update', 'Company')
+  requestExport(@CurrentUser() user: CurrentUserPayload) {
+    return this.data.requestExport(user.orgId, user.id);
+  }
+
+  @Delete('company')
+  @UseGuards(JwtAuthGuard, AbilityGuard)
+  @CheckAbility('update', 'Company')
+  remove(@CurrentUser() user: CurrentUserPayload, @Body() dto: DeleteCompanyDto) {
+    return this.data.requestDeletion(user.orgId, user.id, dto);
+  }
 
   @Get('company')
   @UseGuards(JwtAuthGuard, AbilityGuard)
