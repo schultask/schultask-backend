@@ -8,6 +8,7 @@ import { RedisModule } from './redis/redis.module';
 import { StorageModule } from './storage/storage.module';
 import { AuthModule } from './auth/auth.module';
 import { UsersModule } from './users/users.module';
+import { RolesModule } from './roles/roles.module';
 import { CoursesModule } from './courses/courses.module';
 import { AssignmentsModule } from './assignments/assignments.module';
 import { EventsModule } from './events/events.module';
@@ -46,6 +47,7 @@ import { CatalogModule } from './catalog/catalog.module';
     StorageModule,
     AuthModule,
     UsersModule,
+    RolesModule,
     CoursesModule,
     AssignmentsModule,
     EventsModule,

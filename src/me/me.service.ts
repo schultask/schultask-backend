@@ -10,12 +10,12 @@ import { apiError } from '../common/api-error';
 import { rateLimit } from '../common/rate-limit';
 import { CompanyService } from '../company/company.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { effectiveRole } from '../users/role-name';
 import { REDIS_CLIENT } from '../redis/redis.module';
 import { DeleteMeDto } from './dto/delete-me.dto';
 import { UpdateMeDto } from './dto/update-me.dto';
 import { DATA_EXPORT_QUEUE, EXPORT_LINK_DAYS, PURGE_AFTER_DAYS } from './me.constants';
 
-const ROLE_ORDER = ['admin', 'manager', 'learner'] as const;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 @Injectable()
@@ -36,13 +36,12 @@ export class MeService {
       where: { id: userId },
       include: { organization: true, userRoles: { include: { role: true } }, teamMemberships: { select: { team: { select: { id: true, name: true } } }, orderBy: { team: { name: 'asc' } } } },
     });
-    const names = user.userRoles.map((ur) => ur.role.name);
     return {
       id: user.id,
       orgId: user.orgId,
       name: user.name,
       email: user.email,
-      role: ROLE_ORDER.find((r) => names.includes(r)) ?? 'learner',
+      role: effectiveRole(user.userRoles.map((ur) => ur.role)),
       language: user.language === 'de' ? ('de' as const) : ('en' as const),
       team: user.teamMemberships[0]?.team ?? null,
       org: { id: user.organization.id, name: user.organization.name, logoUrl: this.company.logoUrl(user.organization) },

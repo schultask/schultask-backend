@@ -116,8 +116,12 @@ model Role {
   id    String  @id @default(uuid())
   orgId String? @map("org_id")
   name  String
+  // Custom roles only: the screens the person gets (manager or learner).
+  // What they may do is decided by the permissions alone.
+  baseRole String? @map("base_role")
 
-  organization    Organization?    @relation(fields: [orgId], references: [id])
+  // Cascade: deleting a company must not turn its custom roles into global ones.
+  organization    Organization?    @relation(fields: [orgId], references: [id], onDelete: Cascade)
   rolePermissions RolePermission[]
   userRoles       UserRole[]
 

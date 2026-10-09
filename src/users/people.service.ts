@@ -4,12 +4,9 @@ import { AuditService } from '../audit/audit.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateTeamDto } from './dto/create-team.dto';
 import { ListUsersDto } from './dto/list-users.dto';
+import { effectiveRole } from './role-name';
 
 const PAGE_SIZE = 12;
-const ROLE_ORDER = ['admin', 'manager', 'learner'] as const;
-type Role = (typeof ROLE_ORDER)[number];
-
-const highestRole = (names: string[]): Role => ROLE_ORDER.find((r) => names.includes(r)) ?? 'learner';
 
 // People and teams for the admin screens. A person row carries progress
 // totals only (counts and an average), never quiz answers or per-question
@@ -53,7 +50,7 @@ export class PeopleService {
       orgId,
       deletedAt: null,
       ...(query.teamId && { teamMemberships: { some: { teamId: query.teamId } } }),
-      ...(query.role && { userRoles: { some: { role: { name: query.role } } } }),
+      ...(query.role && { userRoles: { some: { role: { OR: [{ name: query.role, orgId: null }, { baseRole: query.role }] } } } }),
       ...(q && { OR: [{ name: { contains: q, mode: 'insensitive' } }, { email: { contains: q, mode: 'insensitive' } }] }),
     };
     const inviteWhere: Prisma.InviteWhereInput = {
@@ -76,7 +73,7 @@ export class PeopleService {
       orderBy: { name: 'asc' },
       skip: Math.min(offset, userTotal),
       take: PAGE_SIZE,
-      select: { id: true, name: true, email: true, deactivatedAt: true, teamMemberships: { select: { team: { select: { id: true, name: true } } }, orderBy: { team: { name: 'asc' } } }, userRoles: { select: { role: { select: { name: true } } } } },
+      select: { id: true, name: true, email: true, deactivatedAt: true, teamMemberships: { select: { team: { select: { id: true, name: true } } }, orderBy: { team: { name: 'asc' } } }, userRoles: { select: { role: { select: { id: true, name: true, baseRole: true } } } } },
     });
     const inviteSlots = PAGE_SIZE - users.length;
     const invites =
@@ -106,7 +103,8 @@ export class PeopleService {
           id: u.id,
           name: u.name,
           email: u.email,
-          role: highestRole(u.userRoles.map((ur) => ur.role.name)),
+          role: effectiveRole(u.userRoles.map((ur) => ur.role)),
+          customRole: u.userRoles.map((ur) => ur.role).filter((r) => r.baseRole).map((r) => ({ id: r.id, name: r.name }))[0] ?? null,
           team: u.teamMemberships[0]?.team ?? null, // the person's first team by name; all teams: GET /users/:id/teams
           assignedCount: assigned.get(u.id) ?? 0,
           // Individual results are for people allowed to see named results (FA3.2.5).
@@ -118,7 +116,8 @@ export class PeopleService {
           id: i.id,
           name: i.name ?? i.email,
           email: i.email,
-          role: highestRole([i.role]),
+          role: i.role as 'manager' | 'learner',
+          customRole: null,
           team: i.team,
           assignedCount: 0,
           avgProgressPct: null,
