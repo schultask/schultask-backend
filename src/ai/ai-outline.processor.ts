@@ -2,7 +2,7 @@ import { NotFoundException } from '@nestjs/common';
 import { OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq';
 import { Job } from 'bullmq';
 import { PrismaService } from '../prisma/prisma.service';
-import { OpenAiService } from './openai.service';
+import { LlmService } from './llm.service';
 import { AI_OUTLINE_QUEUE } from './ai.constants';
 import { GenerateOutlineSectionDto } from './dto/generate-outline.dto';
 import { AiDraftService, DraftJobData } from './ai-draft.service';
@@ -24,7 +24,7 @@ export type GenerateOutlineJobResult = { courseId: string };
 @Processor(AI_OUTLINE_QUEUE, { concurrency: 3 })
 export class AiOutlineProcessor extends WorkerHost {
   constructor(
-    private readonly openai: OpenAiService,
+    private readonly llm: LlmService,
     private readonly prisma: PrismaService,
     private readonly draft: AiDraftService,
   ) {
@@ -52,7 +52,7 @@ export class AiOutlineProcessor extends WorkerHost {
     });
     if (!course) throw new NotFoundException('Course not found');
 
-    const outline = await this.openai.generateOutline(course.title, description, sections);
+    const outline = await this.llm.generateOutline(course.title, description, sections);
     const sortOrderOffset = course.modules.length;
 
     await this.prisma.course.update({

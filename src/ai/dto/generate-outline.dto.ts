@@ -16,7 +16,7 @@ export class GenerateOutlineLessonBriefDto {
 
 // A single draft module brief. Mirrors the real Course -> Module -> Lesson
 // hierarchy one level up, but this is never persisted as-is — it's just
-// structured prompt input for one generation call (see OpenAiService.
+// structured prompt input for one generation call (see LlmService.
 // generateOutline and PROGRESS.md's "no table for things with no backing
 // table yet" rule).
 export class GenerateOutlineSectionDto {

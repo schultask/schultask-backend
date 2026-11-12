@@ -76,23 +76,62 @@ const OUTLINE_SCHEMA = {
 // Isolated behind this service (not called directly from the processor) so
 // the "call the model, parse the result, validate its shape" concerns stay
 // in one place — same reasoning as StorageService wrapping the MinIO client.
+//
+// The provider is replaceable by configuration alone (NFA6.3): the service
+// speaks the OpenAI chat-completions protocol, which self-hosted and
+// German-hosted model services offer too, and takes its endpoint, key and
+// model from AI_BASE_URL / AI_API_KEY / AI_MODEL. OpenAI itself is only the
+// development provider (OPENAI_API_KEY / OPENAI_MODEL are the old names,
+// still read when the AI_* ones are unset).
 @Injectable()
-export class OpenAiService {
-  // Built lazily, not in the constructor: the OpenAI client throws eagerly
-  // if no apiKey is configured, and constructor-time construction would
-  // crash the whole app at boot for anyone who hasn't set OPENAI_API_KEY
-  // yet — this way only an actual generation attempt fails.
+export class LlmService {
+  // Built lazily, not in the constructor: the client throws eagerly if no
+  // apiKey is configured, and constructor-time construction would crash the
+  // whole app at boot for anyone who hasn't set a key yet — this way only an
+  // actual generation attempt fails.
   private client: OpenAI | null = null;
 
   constructor(private readonly config: ConfigService) {}
 
   private getClient(): OpenAI {
     if (!this.client) {
-      const apiKey = this.config.get<string>('OPENAI_API_KEY');
-      if (!apiKey) throw new Error('OPENAI_API_KEY is not configured');
-      this.client = new OpenAI({ apiKey });
+      const apiKey = this.config.get<string>('AI_API_KEY') || this.config.get<string>('OPENAI_API_KEY');
+      if (!apiKey) throw new Error('AI_API_KEY is not configured');
+      const baseURL = this.config.get<string>('AI_BASE_URL') || undefined;
+      // Without a base URL the client calls api.openai.com (US). That is
+      // fine for development only: production, and any deployment that tells
+      // customers its AI is EU-hosted, must name its endpoint (R2).
+      const euOnly = this.config.get<string>('NODE_ENV') === 'production' || this.config.get<string>('AI_PROVIDER_MODE') === 'eu_hosted';
+      if (!baseURL && euOnly) throw new Error('AI_BASE_URL is not configured (an EU-hosted AI endpoint is required)');
+      this.client = new OpenAI({ apiKey, baseURL });
     }
     return this.client;
+  }
+
+  // With AI_STUB=1 (never in production) every call returns canned content,
+  // so the AI flows can be run without a provider key.
+  private get stubbed() {
+    return this.config.get<string>('AI_STUB') === '1' && this.config.get<string>('NODE_ENV') !== 'production';
+  }
+
+  // The one place that calls the provider. `json` asks for a reply that
+  // follows the schema; the callers still check the shape themselves.
+  private async request(
+    messages: { role: 'system' | 'user' | 'assistant'; content: string }[],
+    json?: { name: string; schema: Record<string, unknown> },
+    signal?: AbortSignal,
+  ): Promise<string> {
+    const response = await this.getClient().chat.completions.create(
+      {
+        model: this.config.get<string>('AI_MODEL') || this.config.get<string>('OPENAI_MODEL', 'gpt-4o-mini'),
+        messages,
+        ...(json && { response_format: { type: 'json_schema' as const, json_schema: { name: json.name, strict: true, schema: json.schema } } }),
+      },
+      { signal },
+    );
+    const content = response.choices[0]?.message?.content;
+    if (!content) throw new Error(`The AI returned no content${json ? ` for ${json.name}` : ''}`);
+    return content;
   }
 
   async generateOutline(
@@ -109,50 +148,28 @@ export class OpenAiService {
       .filter(Boolean)
       .join('\n\n');
 
-    const response = await this.getClient().chat.completions.create({
-      model: this.config.get<string>('OPENAI_MODEL', 'gpt-4o-mini'),
-      messages: [
-        {
-          role: 'system',
-          content:
-            'You design corporate training course outlines. Given a course title and an ' +
-            'optional overview, produce 3-6 modules, each with 2-5 short lessons. ' +
-            "Each lesson's body should be 2-4 paragraphs of clear, practical training " +
-            'content a learner can read directly — not a placeholder or summary. If the ' +
-            'user message lists specific modules (and lessons) to use, follow that structure ' +
-            'closely: same number and order of modules, same titles where one is given (choose ' +
-            'a fitting title only where none was given), and one generated lesson per listed ' +
-            "lesson brief — still write each lesson's full body yourself from its brief, don't " +
-            'just restate the brief.',
-        },
-        {
-          role: 'user',
-          content: userContent,
-        },
-      ],
-      response_format: {
-        type: 'json_schema',
-        json_schema: { name: 'course_outline', strict: true, schema: OUTLINE_SCHEMA },
-      },
-    });
-
-    const content = response.choices[0]?.message?.content;
-    if (!content) throw new Error('OpenAI returned no outline content');
-
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(content);
-    } catch {
-      throw new Error('OpenAI returned malformed JSON for the course outline');
-    }
-
-    const outline = parsed as Partial<GeneratedOutline>;
+    const outline = await this.completeJson<Partial<GeneratedOutline>>(
+      'course_outline',
+      OUTLINE_SCHEMA,
+      'You design corporate training course outlines. Given a course title and an ' +
+        'optional overview, produce 3-6 modules, each with 2-5 short lessons. ' +
+        "Each lesson's body should be 2-4 paragraphs of clear, practical training " +
+        'content a learner can read directly — not a placeholder or summary. If the ' +
+        'user message lists specific modules (and lessons) to use, follow that structure ' +
+        'closely: same number and order of modules, same titles where one is given (choose ' +
+        'a fitting title only where none was given), and one generated lesson per listed ' +
+        "lesson brief — still write each lesson's full body yourself from its brief, don't " +
+        'just restate the brief.',
+      userContent,
+      undefined,
+      () => ({ modules: [{ title: 'Module 1', lessons: [{ title: 'Lesson 1.1', body: `About ${title}.` }] }] }),
+    );
     if (!Array.isArray(outline.modules) || outline.modules.length === 0) {
-      throw new Error('OpenAI returned an outline with no modules');
+      throw new Error('The AI returned an outline with no modules');
     }
     for (const module of outline.modules) {
       if (!Array.isArray(module.lessons) || module.lessons.length === 0) {
-        throw new Error(`OpenAI returned a module ("${module.title}") with no lessons`);
+        throw new Error(`The AI returned a module ("${module.title}") with no lessons`);
       }
     }
 
@@ -165,46 +182,29 @@ export class OpenAiService {
   // every call, so this method never sees or needs prior turns beyond what
   // it's handed.
   async chat(messages: ChatMessage[]): Promise<string> {
-    const response = await this.getClient().chat.completions.create({
-      model: this.config.get<string>('OPENAI_MODEL', 'gpt-4o-mini'),
-      messages: [{ role: 'system', content: AUTHORING_SYSTEM_PROMPT }, ...messages],
-    });
-
-    const content = response.choices[0]?.message?.content;
-    if (!content) throw new Error('OpenAI returned no chat reply');
-    return content;
+    if (this.stubbed) return 'Thanks. Who are the learners, and what should they be able to do after the course?';
+    return this.request([{ role: 'system', content: AUTHORING_SYSTEM_PROMPT }, ...messages]);
   }
 
   // ── Course Studio drafting ──────────────────────────────────────────────
-  // With AI_STUB=1 (never in production) the methods below return canned
-  // content, so the whole draft flow can be run without a provider key.
-  private get stubbed() {
-    return this.config.get<string>('AI_STUB') === '1' && this.config.get<string>('NODE_ENV') !== 'production';
-  }
-
   private async completeJson<T>(name: string, schema: Record<string, unknown>, system: string, user: string, signal: AbortSignal | undefined, stub: () => T): Promise<T> {
     if (this.stubbed) {
       await sleep(Number(this.config.get<string>('AI_STUB_DELAY_MS', '400')));
       signal?.throwIfAborted();
       return stub();
     }
-    const response = await this.getClient().chat.completions.create(
-      {
-        model: this.config.get<string>('OPENAI_MODEL', 'gpt-4o-mini'),
-        messages: [
-          { role: 'system', content: system },
-          { role: 'user', content: user },
-        ],
-        response_format: { type: 'json_schema', json_schema: { name, strict: true, schema } },
-      },
-      { signal },
+    const content = await this.request(
+      [
+        { role: 'system', content: system },
+        { role: 'user', content: user },
+      ],
+      { name, schema },
+      signal,
     );
-    const content = response.choices[0]?.message?.content;
-    if (!content) throw new Error(`OpenAI returned no content for ${name}`);
     try {
       return JSON.parse(content) as T;
     } catch {
-      throw new Error(`OpenAI returned malformed JSON for ${name}`);
+      throw new Error(`The AI returned malformed JSON for ${name}`);
     }
   }
 
@@ -249,7 +249,7 @@ export class OpenAiService {
       }),
     );
     if (!outline.title?.trim() || !Array.isArray(outline.modules) || outline.modules.length === 0 || outline.modules.some((m) => !m.title?.trim() || !Array.isArray(m.lessons) || m.lessons.length === 0)) {
-      throw new Error('OpenAI returned an unusable outline');
+      throw new Error('The AI returned an unusable outline');
     }
     return outline;
   }
@@ -273,7 +273,7 @@ export class OpenAiService {
       },
     );
     const bodyHtml = sanitizeLessonHtml(written.bodyHtml ?? '');
-    if (!bodyHtml) throw new Error('OpenAI returned an empty lesson');
+    if (!bodyHtml) throw new Error('The AI returned an empty lesson');
     return { bodyHtml, estimatedMinutes: Math.min(Math.max(Math.round(written.estimatedMinutes) || 4, 1), 30) };
   }
 
@@ -311,7 +311,7 @@ export class OpenAiService {
       }),
     );
     const valid = (questions ?? []).filter((q) => q.prompt?.trim() && q.options?.length >= 2 && Number.isInteger(q.correctIndex) && q.correctIndex >= 0 && q.correctIndex < q.options.length);
-    if (valid.length === 0) throw new Error('OpenAI returned no usable quiz questions');
+    if (valid.length === 0) throw new Error('The AI returned no usable quiz questions');
     return valid.slice(0, questionCount);
   }
 
@@ -331,7 +331,7 @@ export class OpenAiService {
       () => ({ bodyHtml: `<p>(${action}) ${bodyHtml.replace(/<[^>]+>/g, ' ').slice(0, 80)}</p>`, estimatedMinutes: 3 }),
     );
     const cleaned = sanitizeLessonHtml(suggestion.bodyHtml ?? '');
-    if (!cleaned) throw new Error('OpenAI returned an empty suggestion');
+    if (!cleaned) throw new Error('The AI returned an empty suggestion');
     return { bodyHtml: cleaned, estimatedMinutes: Math.min(Math.max(Math.round(suggestion.estimatedMinutes) || 3, 1), 30) };
   }
 }

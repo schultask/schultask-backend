@@ -100,7 +100,7 @@ export class CompanyDataService {
     await this.prisma.assignment.deleteMany({ where });
     await this.prisma.course.deleteMany({ where });
     await this.prisma.team.deleteMany({ where });
-    for (const model of ['invite', 'invoice', 'addon', 'seatRequest', 'aiDraftLog', 'aiAttachment', 'auditLog', 'dailyActiveUsers'] as const) {
+    for (const model of ['invite', 'invoice', 'addon', 'seatRequest', 'aiDraftLog', 'aiAttachment', 'aiUsage', 'auditLog', 'dailyActiveUsers'] as const) {
       await (this.prisma[model] as unknown as { deleteMany(args: { where: { orgId: string } }): Promise<unknown> }).deleteMany({ where });
     }
     await this.prisma.organization.update({ where: { id: orgId }, data: { ownerId: null } });

@@ -17,7 +17,8 @@ import { apiError } from '../common/api-error';
 import { GenerateOutlineJobData } from './ai-outline.processor';
 import { AiDraftService, DraftProgress } from './ai-draft.service';
 import { AiAttachmentsService, MAX_ATTACHMENT_BYTES } from './ai-attachments.service';
-import { OpenAiService } from './openai.service';
+import { LlmService } from './llm.service';
+import { AiUsageService } from './ai-usage.service';
 
 type AbilityRequest = { ability: AppAbility };
 
@@ -27,10 +28,11 @@ export class AiController {
   constructor(
     @InjectQueue(AI_OUTLINE_QUEUE) private readonly queue: Queue<GenerateOutlineJobData>,
     private readonly courses: CoursesService,
-    private readonly openai: OpenAiService,
+    private readonly llm: LlmService,
     private readonly prisma: PrismaService,
     private readonly drafts: AiDraftService,
     private readonly attachments: AiAttachmentsService,
+    private readonly usage: AiUsageService,
   ) {}
 
   // The company can switch AI drafting off (Data & privacy settings).
@@ -57,6 +59,7 @@ export class AiController {
   ) {
     await this.assertDraftingEnabled(user.orgId);
     const course = await this.courses.findCourseOrThrow(req.ability, dto.courseId, 'update');
+    await this.usage.consume(user.orgId, 'draft');
     await this.prisma.aiDraftLog.create({ data: { orgId: user.orgId, courseId: course.id, courseTitle: course.title, createdBy: user.id } });
     const job = await this.queue.add('generate', {
       orgId: user.orgId,
@@ -76,7 +79,8 @@ export class AiController {
   @CheckAbility('create', 'Course')
   async chat(@CurrentUser() user: CurrentUserPayload, @Body() dto: ChatDto) {
     await this.assertDraftingEnabled(user.orgId);
-    const reply = await this.openai.chat(dto.messages);
+    await this.usage.consume(user.orgId, 'chat');
+    const reply = await this.llm.chat(dto.messages);
     return { reply };
   }
 
@@ -106,12 +110,20 @@ export class AiController {
     await this.courses.findCourseOrThrow(req.ability, lesson.module.courseId, 'update');
     const body = (lesson.blocks[0]?.contentJson as { body?: string } | null)?.body?.trim();
     if (!body) throw new BadRequestException('This lesson has no text to work on');
+    await this.usage.consume(user.orgId, 'suggest');
     try {
-      const suggestion = await this.openai.suggestLesson(dto.action, body);
+      const suggestion = await this.llm.suggestLesson(dto.action, body);
       return { action: dto.action, proposedBodyHtml: suggestion.bodyHtml, estimatedMinutes: suggestion.estimatedMinutes };
     } catch {
       throw apiError(502, 'ai_unavailable', 'The AI service did not answer. Try again.');
     }
+  }
+
+  // This month's AI requests against the company's limit (FA1.2.9).
+  @Get('usage')
+  @CheckAbility('read', 'Company')
+  getUsage(@CurrentUser() user: CurrentUserPayload) {
+    return this.usage.summary(user.orgId);
   }
 
   @Get('jobs/:id')

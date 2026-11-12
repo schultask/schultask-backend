@@ -53,6 +53,8 @@ model Organization {
   retentionMonths               Int                @default(24) @map("retention_months")
   aiDraftingEnabled             Boolean            @default(true) @map("ai_drafting_enabled")
   aiUploadedDocumentsAllowed    Boolean            @default(true) @map("ai_uploaded_documents_allowed")
+  // AI requests the company may start in a calendar month (FA1.2.9); null = no limit.
+  aiMonthlyLimit                Int?               @default(500) @map("ai_monthly_limit")
   publicCertificateVerification Boolean            @default(true) @map("public_certificate_verification")
   // Plan. Billing v1 is invoice + bank transfer, set by us, no card payment.
   planName                      String             @default("Team") @map("plan_name")
@@ -702,4 +704,16 @@ model AiAttachment {
 
   @@index([orgId])
   @@map("ai_attachments")
+}
+
+// AI requests a company started in a calendar month, by kind ("draft",
+// "chat", "suggest"). `month` is the first day of that month (UTC).
+model AiUsage {
+  orgId    String   @map("org_id")
+  month    DateTime @db.Date
+  kind     String
+  requests Int      @default(0)
+
+  @@id([orgId, month, kind])
+  @@map("ai_usage")
 }

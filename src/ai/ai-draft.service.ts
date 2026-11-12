@@ -8,7 +8,8 @@ import { courseTreeInclude } from '../assignments/learner-activity';
 import { qualityChecks } from '../courses/quality-checks';
 import { AI_OUTLINE_QUEUE } from './ai.constants';
 import { AiDraftDto } from './dto/ai-draft.dto';
-import { DraftContext, OpenAiService } from './openai.service';
+import { DraftContext, LlmService } from './llm.service';
+import { AiUsageService } from './ai-usage.service';
 
 export const MIN_BRIEF_CHARS = 15;
 const FINAL_QUIZ_QUESTIONS = 4;
@@ -35,7 +36,8 @@ export class AiDraftService {
   constructor(
     @InjectQueue(AI_OUTLINE_QUEUE) private readonly queue: Queue,
     private readonly prisma: PrismaService,
-    private readonly openai: OpenAiService,
+    private readonly llm: LlmService,
+    private readonly usage: AiUsageService,
   ) {}
 
   async start(user: { id: string; orgId: string }, dto: AiDraftDto) {
@@ -51,6 +53,7 @@ export class AiDraftService {
       if (found !== attachmentIds.length) throw apiError(400, 'attachment_not_found', 'One of the attached files is no longer available. Attach it again.');
     }
 
+    await this.usage.consume(user.orgId, 'draft');
     const course = await this.prisma.course.create({
       data: { orgId: user.orgId, createdBy: user.id, title: brief.slice(0, 80), description: brief, aiGenerated: true, languages: [dto.language] },
     });
@@ -110,7 +113,7 @@ export class AiDraftService {
       await publish();
       let drafted;
       try {
-        drafted = await this.openai.draftOutline(full, moduleCount, signal);
+        drafted = await this.llm.draftOutline(full, moduleCount, signal);
       } catch (err) {
         this.throwIfCancelled(signal);
         this.logger.warn(`Outline failed for course ${courseId}: ${(err as Error).message}`);
@@ -145,7 +148,7 @@ export class AiDraftService {
           module.state = 'writing';
           await publish();
           try {
-            const written = await this.openai.writeLesson(full, drafted.title, module.title, lesson.title, titles, signal);
+            const written = await this.llm.writeLesson(full, drafted.title, module.title, lesson.title, titles, signal);
             await this.saveLesson(lesson.lessonId!, written.bodyHtml, written.estimatedMinutes);
             texts.push(`${lesson.title}\n${written.bodyHtml.replace(/<[^>]+>/g, ' ')}`);
             lesson.state = 'ready';
@@ -171,7 +174,7 @@ export class AiDraftService {
       etaSeconds = null;
       await publish();
       try {
-        const questions = await this.openai.writeQuiz(full, drafted.title, texts, FINAL_QUIZ_QUESTIONS, signal);
+        const questions = await this.llm.writeQuiz(full, drafted.title, texts, FINAL_QUIZ_QUESTIONS, signal);
         await this.saveQuiz(quizLesson.lessonId!, questions);
         quizLesson.state = 'ready';
       } catch (err) {
