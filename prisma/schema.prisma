@@ -295,9 +295,25 @@ model LessonBlock {
   contentJson Json?             @map("content_json")
   sortOrder   Int               @default(0) @map("sort_order")
 
-  lesson Lesson @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+  lesson      Lesson            @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+  completions BlockCompletion[]
 
   @@map("lesson_blocks")
+}
+
+// A block the learner has to finish on its own before the lesson can be
+// completed (today: a passed quiz). Written only by the server, never from
+// a client claim — see AssignmentsService.completeLesson.
+model BlockCompletion {
+  enrollmentId String   @map("enrollment_id")
+  blockId      String   @map("block_id")
+  completedAt  DateTime @default(now()) @map("completed_at")
+
+  enrollment Enrollment  @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+  block      LessonBlock @relation(fields: [blockId], references: [id], onDelete: Cascade)
+
+  @@id([enrollmentId, blockId])
+  @@map("block_completions")
 }
 
 // PLAN.md's section-4 sketch has a nullable `team_id` here for group
@@ -362,7 +378,8 @@ model Enrollment {
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
   course Course @relation(fields: [courseId], references: [id], onDelete: Cascade)
 
-  certificate Certificate?
+  certificate      Certificate?
+  blockCompletions BlockCompletion[]
 
   @@unique([userId, courseId])
   @@map("enrollments")

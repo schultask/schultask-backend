@@ -1,6 +1,8 @@
 import type { Prisma } from '@prisma/client';
-import type { PrismaService } from '../prisma/prisma.service';
 import type { CourseTree } from './learner-course';
+
+// The service's client or the client of a running transaction.
+type Db = Prisma.TransactionClient;
 
 export const courseTreeInclude = {
   modules: {
@@ -14,10 +16,11 @@ export const courseTreeInclude = {
   },
 } satisfies Prisma.CourseInclude;
 
-// Lessons the learner finished (from the lesson_completed events the player
-// emits) and how many times they submitted each quiz block, for the given
-// courses. One query each, whatever the number of courses.
-export async function loadLearnerActivity(prisma: PrismaService, userId: string, courses: CourseTree[]) {
+// Lessons the learner finished (from the lesson_completed events the server
+// writes in AssignmentsService.completeLesson) and how many times they
+// submitted each quiz block, for the given courses. One query each, whatever
+// the number of courses.
+export async function loadLearnerActivity(prisma: Db, userId: string, courses: CourseTree[]) {
   const lessonIds = courses.flatMap((c) => c.modules.flatMap((m) => m.lessons.map((l) => l.id)));
   const blockIds = courses.flatMap((c) =>
     c.modules.flatMap((m) => m.lessons.flatMap((l) => l.blocks.filter((b) => b.type === 'quiz').map((b) => b.id))),
@@ -42,7 +45,7 @@ export async function loadLearnerActivity(prisma: PrismaService, userId: string,
 
 // Consecutive days, ending today (or yesterday if nothing happened yet
 // today), on which the learner has at least one learning event.
-export async function streakDays(prisma: PrismaService, userId: string) {
+export async function streakDays(prisma: Db, userId: string) {
   const since = new Date(Date.now() - 400 * 24 * 60 * 60 * 1000);
   const events = await prisma.learningEvent.findMany({
     where: { userId, createdAt: { gte: since } },

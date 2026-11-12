@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Param, Patch, Post, Put, Req, Res, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpStatus, Param, Post, Put, Req, Res, UseGuards } from '@nestjs/common';
 import { Response } from 'express';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { AbilityGuard } from '../casl/ability.guard';
@@ -8,7 +8,6 @@ import { CurrentUser, CurrentUserPayload } from '../auth/current-user.decorator'
 import { AssignmentsService } from './assignments.service';
 import { NamedResultsService } from '../company/named-results.service';
 import { apiError } from '../common/api-error';
-import { UpdateProgressDto } from './dto/update-progress.dto';
 import { SubmitQuizDto } from './dto/submit-quiz.dto';
 import { AnswerQuestionDto } from './dto/answer-question.dto';
 import { PutNoteDto } from './dto/put-note.dto';
@@ -31,13 +30,13 @@ export class EnrollmentsController {
     return this.assignments.findMyEnrollments(user.id);
   }
 
-  @Patch('enrollments/:id/progress')
-  updateProgress(
-    @CurrentUser() user: CurrentUserPayload,
-    @Param('id') id: string,
-    @Body() dto: UpdateProgressDto,
-  ) {
-    return this.assignments.updateMyProgress(user.id, id, dto);
+  // The learner asks for a lesson to be marked complete; the server decides
+  // (see AssignmentsService.completeLesson). There is no route that takes a
+  // progress percentage from the client.
+  @Post('enrollments/:id/lessons/:lessonId/complete')
+  @HttpCode(200)
+  completeLesson(@CurrentUser() user: CurrentUserPayload, @Param('id') id: string, @Param('lessonId') lessonId: string) {
+    return this.assignments.completeLesson(user.id, user.orgId, id, lessonId);
   }
 
   // The course player's data source — course + modules + lessons, reached

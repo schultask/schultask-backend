@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
 import { accessibleBy } from '@casl/prisma';
 import { EnrollmentStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -8,13 +8,15 @@ import { CertificatesService } from '../certificates/certificates.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { AppAbility } from '../casl/casl-ability.factory';
 import { CreateAssignmentDto } from './dto/create-assignment.dto';
-import { UpdateProgressDto } from './dto/update-progress.dto';
 import { SubmitQuizDto } from './dto/submit-quiz.dto';
 import { courseTreeInclude, loadLearnerActivity } from './learner-activity';
 import { AnswerQuestionDto } from './dto/answer-question.dto';
+import { apiError } from '../common/api-error';
 import {
   certificateInfo,
+  completionBlocker,
   courseCard,
+  enrollmentProgress,
   isQuizContent,
   learnerProgress,
   QuizQuestion,
@@ -412,18 +414,22 @@ export class AssignmentsService {
         where: { userId, verb: 'quiz_submitted', objectId: blockId },
       })) + 1;
 
-    await this.prisma.learningEvent.create({
-      data: {
-        orgId,
-        userId,
-        verb: 'quiz_submitted',
-        objectType: 'lesson_block',
-        objectId: blockId,
-        // `questions` keeps only right or wrong per question (never the answer
-        // given); it feeds the question difficulty in course analytics.
-        result: { scorePct, correctCount, totalCount, passed, attemptNumber, questions: Object.fromEntries(questions.map((q) => [q.id, isQuestionCorrect(q, dto.answers[q.id])])) },
-      },
-    });
+    await this.prisma.$transaction([
+      this.prisma.learningEvent.create({
+        data: {
+          orgId,
+          userId,
+          verb: 'quiz_submitted',
+          objectType: 'lesson_block',
+          objectId: blockId,
+          // `questions` keeps only right or wrong per question (never the answer
+          // given); it feeds the question difficulty in course analytics.
+          result: { scorePct, correctCount, totalCount, passed, attemptNumber, questions: Object.fromEntries(questions.map((q) => [q.id, isQuestionCorrect(q, dto.answers[q.id])])) },
+        },
+      }),
+      // A pass is what lets the lesson be completed (see completeLesson).
+      ...(passed ? [this.prisma.blockCompletion.createMany({ data: [{ enrollmentId, blockId }], skipDuplicates: true })] : []),
+    ]);
 
     const optionText = (q: QuizQuestion, ids: string[]) =>
       ids.map((id) => q.options.find((o) => o.id === id)?.text).filter((t): t is string => !!t);
@@ -485,33 +491,59 @@ export class AssignmentsService {
     return { body: note.body, updatedAt: note.updatedAt.toISOString() };
   }
 
-  async updateMyProgress(userId: string, enrollmentId: string, dto: UpdateProgressDto) {
-    const enrollment = await this.prisma.enrollment.findFirst({
+  // The only way a lesson becomes complete. The server checks the rules
+  // (module order, quizzes passed), writes the events and works out the
+  // progress itself; the client sends no percentage and no event. Calling it
+  // again for a finished lesson changes nothing.
+  async completeLesson(userId: string, orgId: string, enrollmentId: string, lessonId: string) {
+    const owned = await this.prisma.enrollment.findFirst({
       where: { id: enrollmentId, userId },
+      include: { course: { include: courseTreeInclude } },
     });
-    if (!enrollment) throw new NotFoundException('Enrollment not found');
+    if (!owned) throw new NotFoundException('Enrollment not found');
+    const course = owned.course;
+    if (!course.modules.some((m) => m.lessons.some((l) => l.id === lessonId))) throw new NotFoundException('Lesson not found');
 
-    const now = new Date();
-    const status =
-      dto.progressPct >= 100
-        ? EnrollmentStatus.completed
-        : dto.progressPct > 0
-          ? EnrollmentStatus.in_progress
-          : EnrollmentStatus.not_started;
+    const updated = await this.prisma.$transaction(async (tx) => {
+      // One completion at a time per enrollment, so a double click (or two
+      // tabs) records the lesson once.
+      await tx.$queryRaw`SELECT 1 FROM "enrollments" WHERE "id" = ${enrollmentId} FOR UPDATE`;
+      const enrollment = await tx.enrollment.findUniqueOrThrow({ where: { id: enrollmentId } });
+      const activity = await loadLearnerActivity(tx, userId, [course]);
 
-    const updated = await this.prisma.enrollment.update({
-      where: { id: enrollmentId },
-      data: {
-        progressPct: dto.progressPct,
-        status,
-        startedAt: enrollment.startedAt ?? (status !== EnrollmentStatus.not_started ? now : undefined),
-        completedAt: status === EnrollmentStatus.completed ? (enrollment.completedAt ?? now) : null,
-      },
+      if (!activity.completed.has(lessonId)) {
+        const doneBlocks = await tx.blockCompletion.findMany({ where: { enrollmentId }, select: { blockId: true } });
+        const blocker = completionBlocker(course, lessonId, activity.completed, new Set(doneBlocks.map((b) => b.blockId)));
+        if (blocker?.code === 'lesson_locked') {
+          throw apiError(HttpStatus.CONFLICT, 'lesson_locked', 'Finish the earlier modules first.');
+        }
+        if (blocker) {
+          throw apiError(HttpStatus.CONFLICT, 'blocks_incomplete', 'Pass the quiz in this lesson first.', { blockIds: blocker.blockIds });
+        }
+        await tx.learningEvent.create({ data: { orgId, userId, verb: 'lesson_completed', objectType: 'lesson', objectId: lessonId } });
+        activity.completed.add(lessonId);
+      }
+
+      const now = new Date();
+      const progressPct = enrollmentProgress(course, activity.completed);
+      const status = progressPct >= 100 ? EnrollmentStatus.completed : EnrollmentStatus.in_progress;
+      if (status === EnrollmentStatus.completed && enrollment.status !== EnrollmentStatus.completed) {
+        await tx.learningEvent.create({ data: { orgId, userId, verb: 'course_completed', objectType: 'course', objectId: course.id } });
+      }
+      return tx.enrollment.update({
+        where: { id: enrollmentId },
+        data: {
+          progressPct,
+          status,
+          startedAt: enrollment.startedAt ?? now,
+          completedAt: status === EnrollmentStatus.completed ? (enrollment.completedAt ?? now) : null,
+        },
+      });
     });
 
     // Reaching 100% is when a certificate becomes due (if its conditions hold).
-    if (status === EnrollmentStatus.completed) await this.certificates.issueIfEligible(enrollmentId);
-    return updated;
+    const certificate = updated.status === EnrollmentStatus.completed ? await this.certificates.issueIfEligible(enrollmentId) : null;
+    return { ...updated, certificateId: certificate?.id ?? null };
   }
 
   // Manager/admin view of who's enrolled in a course — scoped by resolving

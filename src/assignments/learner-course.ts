@@ -135,6 +135,40 @@ export function learnerProgress(
   };
 }
 
+// Why a lesson cannot be completed yet, or null when it can. The server
+// asks this before it records a completion, so a direct call cannot skip a
+// locked module or an unpassed quiz. `doneBlocks` are the learner's
+// BlockCompletion rows (quiz blocks passed).
+export function completionBlocker(
+  course: CourseTree,
+  lessonId: string,
+  completed: Set<string>,
+  doneBlocks: Set<string>,
+): { code: 'lesson_locked' } | { code: 'blocks_incomplete'; blockIds: string[] } | null {
+  let previousDone = true;
+  for (const module of course.modules) {
+    const lesson = module.lessons.find((l) => l.id === lessonId);
+    if (lesson) {
+      if (!previousDone) return { code: 'lesson_locked' };
+      const open = lesson.blocks
+        .filter((b) => b.type === 'quiz' && isQuizContent(b.contentJson) && b.contentJson.questions.length > 0 && !doneBlocks.has(b.id))
+        .map((b) => b.id);
+      return open.length ? { code: 'blocks_incomplete', blockIds: open } : null;
+    }
+    previousDone = module.lessons.filter((l) => l.required).every((l) => completed.has(l.id));
+  }
+  return null;
+}
+
+// Progress is the share of required lessons done (optional lessons don't
+// count, see Lesson.required); a course with no required lesson counts all.
+export function enrollmentProgress(course: CourseTree, completed: Set<string>) {
+  const lessons = course.modules.flatMap((m) => m.lessons);
+  const counted = lessons.some((l) => l.required) ? lessons.filter((l) => l.required) : lessons;
+  const done = counted.filter((l) => completed.has(l.id)).length;
+  return counted.length ? Math.round((done / counted.length) * 100) : 0;
+}
+
 export function certificateInfo(course: CourseTree, completed: boolean) {
   const lessons = course.modules.flatMap((m) => m.lessons);
   const lastQuiz = lessons.map(quizOf).filter((q) => q !== null).at(-1);

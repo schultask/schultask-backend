@@ -21,7 +21,7 @@ export function apiError(
   status: HttpStatus,
   code: string,
   message: string,
-  extra: { attemptsLeft?: number; retryAfterSeconds?: number; reason?: string } = {},
+  extra: { attemptsLeft?: number; retryAfterSeconds?: number; reason?: string; blockIds?: string[] } = {},
 ) {
   return new HttpException(
     { statusCode: status, error: STATUS_NAMES[status] ?? 'Error', message, code, ...extra },
