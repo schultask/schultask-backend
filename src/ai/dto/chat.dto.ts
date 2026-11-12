@@ -1,5 +1,5 @@
 import { Type } from 'class-transformer';
-import { ArrayMinSize, IsArray, IsIn, IsString, MinLength, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsIn, IsString, MaxLength, MinLength, ValidateNested } from 'class-validator';
 
 export class ChatMessageDto {
   @IsIn(['user', 'assistant'])
@@ -7,6 +7,7 @@ export class ChatMessageDto {
 
   @IsString()
   @MinLength(1)
+  @MaxLength(8000)
   content!: string;
 }
 
@@ -16,6 +17,7 @@ export class ChatMessageDto {
 export class ChatDto {
   @IsArray()
   @ArrayMinSize(1)
+  @ArrayMaxSize(40)
   @ValidateNested({ each: true })
   @Type(() => ChatMessageDto)
   messages!: ChatMessageDto[];

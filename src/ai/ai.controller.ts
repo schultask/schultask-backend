@@ -70,7 +70,10 @@ export class AiController {
   // Stateless — the full transcript is sent every call (the page holds
   // conversation state client-side, see AI Authoring's own comment). No
   // course scoping needed: this is a plain chat completion, not a write.
+  // Authors only: without a permission here any signed-in person, also a
+  // learner, could spend the company's AI budget.
   @Post('chat')
+  @CheckAbility('create', 'Course')
   async chat(@CurrentUser() user: CurrentUserPayload, @Body() dto: ChatDto) {
     await this.assertDraftingEnabled(user.orgId);
     const reply = await this.openai.chat(dto.messages);
