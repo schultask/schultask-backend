@@ -31,6 +31,7 @@ export function qualityChecks(course: CourseTree): QualityCheck[] {
 
   for (const lesson of lessons) checks.push(...lessonDesignChecks(lesson));
   checks.push(...untestedLessonChecks(lessons));
+  checks.push(...reviewerNotes(lessons));
 
   let quizQuestions = 0;
   let withoutExplanation = 0;
@@ -77,6 +78,14 @@ export function qualityChecks(course: CourseTree): QualityCheck[] {
   );
 
   return checks.sort((a, b) => rank[a.severity] - rank[b.severity]);
+}
+
+// What the AI reviewer found weak, until a person has edited the lesson.
+function reviewerNotes(lessons: CourseTree['modules'][number]['lessons']): QualityCheck[] {
+  return lessons.flatMap((l) => {
+    const notes = l.reviewedAt || !Array.isArray(l.aiNotes) ? [] : l.aiNotes.filter((n): n is string => typeof n === 'string' && n.trim() !== '');
+    return notes.map((note, i) => ({ id: `chk_review_${l.id}_${i}`, severity: 'warning' as const, message: `AI review of "${l.title}": ${note}`, lessonId: l.id }));
+  });
 }
 
 // Every lesson should be tested by something: a practice block of its own or a quiz question that names it.

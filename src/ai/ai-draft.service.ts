@@ -220,6 +220,15 @@ export class AiDraftService {
       stage('checking', 'active');
       progressPct = 95;
       await publish();
+      // A second reading as a strict reviewer. It only adds notes, so a failure here costs nothing.
+      try {
+        const found = await this.llm.reviewLessons(full, drafted.title, texts.filter(Boolean), tasks.length, signal);
+        // The model names a lesson by the number in its label, which is its place in the course. A lesson that failed to write has no text.
+        await this.saveNotes(found.filter((n) => texts[n.lessonNumber - 1]).map((n) => ({ lessonId: tasks[n.lessonNumber - 1].lesson.lessonId!, note: n.note })));
+      } catch (err) {
+        this.throwIfCancelled(signal);
+        this.logger.warn(`Review failed in course ${courseId}: ${(err as Error).message}`);
+      }
       const tree = await this.prisma.course.findUniqueOrThrow({ where: { id: courseId }, include: courseTreeInclude });
       const notes = qualityChecks(tree).filter((c) => c.severity !== 'ok').length;
       stage('checking', 'done', notes > 0 ? `${notes} ${notes === 1 ? 'note' : 'notes'} to review` : null);
@@ -286,8 +295,15 @@ export class AiDraftService {
     await this.prisma.$transaction([
       this.prisma.lessonBlock.deleteMany({ where: { lessonId } }),
       this.prisma.lessonBlock.createMany({ data: blocks.map((block, sortOrder) => ({ lessonId, type: block.type, contentJson: block.contentJson as Prisma.InputJsonValue, sortOrder })) }),
-      this.prisma.lesson.update({ where: { id: lessonId }, data: { aiWritten: true, durationMinutes: minutes } }),
+      // A rewritten lesson is no longer what the reviewer read.
+      this.prisma.lesson.update({ where: { id: lessonId }, data: { aiWritten: true, durationMinutes: minutes, aiNotes: Prisma.DbNull } }),
     ]);
+  }
+
+  private async saveNotes(notes: { lessonId: string; note: string }[]) {
+    const byLesson = new Map<string, string[]>();
+    for (const { lessonId, note } of notes) byLesson.set(lessonId, [...(byLesson.get(lessonId) ?? []), note]);
+    await this.prisma.$transaction([...byLesson].map(([id, list]) => this.prisma.lesson.update({ where: { id }, data: { aiNotes: list } })));
   }
 
   private async saveQuiz(lessonId: string, questions: Record<string, unknown>[]) {

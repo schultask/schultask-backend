@@ -65,3 +65,20 @@ describe('untested lesson checks', () => {
     expect(untested(tree(reading('a'), quiz([q('a')])))).toEqual([]);
   });
 });
+
+describe('AI reviewer notes', () => {
+  const lesson = (patch: Record<string, unknown>) => ({ id: 'r', title: 'Passwords', reviewedAt: null, aiNotes: null, blocks: [block('text', { variant: 'callout', body: 'Goal' }), block('text', { body: words(20) }), block('practice', { questions: [] })], ...patch });
+  const notes = (l: unknown) => qualityChecks(({ aiGenerated: false, modules: [{ lessons: [l] }] }) as unknown as CourseTree).filter((c) => c.id.startsWith('chk_review'));
+
+  it('shows each note as a warning on its lesson', () => {
+    const found = notes(lesson({ aiNotes: ['Claim has no source.', 'Too long.'] }));
+    expect(found.map((c) => c.message)).toEqual(['AI review of "Passwords": Claim has no source.', 'AI review of "Passwords": Too long.']);
+    expect(found.every((c) => c.severity === 'warning' && c.lessonId === 'r')).toBe(true);
+  });
+
+  it('hides the notes once a person has edited the lesson, and ignores bad data', () => {
+    expect(notes(lesson({ aiNotes: ['x'], reviewedAt: new Date() }))).toEqual([]);
+    expect(notes(lesson({ aiNotes: 'text' }))).toEqual([]);
+    expect(notes(lesson({ aiNotes: [1, ' ', null] }))).toEqual([]);
+  });
+});

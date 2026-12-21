@@ -26,6 +26,7 @@ export type WrittenLesson = { bodyHtml: string; estimatedMinutes: number };
 export type DraftedLesson = { blocks: BlockDraft[]; estimatedMinutes: number; text: string };
 export type SuggestAction = 'shorten' | 'add_example' | 'simplify' | 'translate_de';
 
+import { CRITIC_INSTRUCTIONS, CRITIC_SCHEMA, toCriticNotes, type CriticNote } from './critic';
 import { QUESTION_INSTRUCTIONS, QUESTION_SCHEMA, stubQuestions, toQuestionOrNull, type DraftQuestion } from './questions';
 import { rewriteSpec } from './block-rewrite';
 
@@ -323,6 +324,19 @@ export class LlmService {
     }).slice(0, questionCount).map((q, i) => ({ ...q, id: `q_${i + 1}` }));
     if (valid.length === 0) throw new Error('The AI returned no usable quiz questions');
     return valid;
+  }
+
+  // The critic pass. `lessonTexts` are labelled "Lesson N: title". Returns notes about weak spots, never new content.
+  async reviewLessons(ctx: DraftContext, course: string, lessonTexts: string[], lessonCount: number, signal?: AbortSignal): Promise<CriticNote[]> {
+    const { notes } = await this.completeJson<{ notes: unknown }>(
+      'course_review',
+      CRITIC_SCHEMA,
+      `${CRITIC_INSTRUCTIONS} Write in ${LANGUAGE_NAME[ctx.language]}.`,
+      `${this.briefPrompt(ctx)}\n\nCourse: ${course}\nLessons:\n${lessonTexts.join('\n---\n').slice(0, SOURCE_CHARS)}`,
+      signal,
+      () => ({ notes: [] }),
+    );
+    return toCriticNotes(notes, lessonCount);
   }
 
   // Writes one block again from the rest of its lesson. Returns the new content, or null when this kind of block cannot be written by the AI.

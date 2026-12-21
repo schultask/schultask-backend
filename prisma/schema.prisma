@@ -290,6 +290,8 @@ model Lesson {
   // edits an AI-written lesson (the studio's "reviewed" count).
   aiWritten       Boolean   @default(false) @map("ai_written")
   reviewedAt      DateTime? @map("reviewed_at")
+  // What the AI reviewer found weak in the draft, as a list of sentences. Kept until a person edits the lesson.
+  aiNotes         Json?     @map("ai_notes")
 
   module   Module          @relation(fields: [moduleId], references: [id], onDelete: Cascade)
   blocks   LessonBlock[]
