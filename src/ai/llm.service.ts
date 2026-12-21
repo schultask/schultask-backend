@@ -19,6 +19,8 @@ export type DraftContext = {
   language: 'de' | 'en';
   tone: 'friendly' | 'formal' | 'neutral';
   sourceText: string;
+  // The uploaded documents behind sourceText, so a quote can be checked against the one it came from.
+  sourceDocs?: SourceDoc[];
 };
 export type DraftOutline = { title: string; modules: { title: string; lessons: string[] }[] };
 export type WrittenLesson = { bodyHtml: string; estimatedMinutes: number };
@@ -26,6 +28,7 @@ export type WrittenLesson = { bodyHtml: string; estimatedMinutes: number };
 export type DraftedLesson = { blocks: BlockDraft[]; estimatedMinutes: number; text: string };
 export type SuggestAction = 'shorten' | 'add_example' | 'simplify' | 'translate_de';
 
+import type { SourceDoc } from './citations';
 import { CRITIC_INSTRUCTIONS, CRITIC_SCHEMA, toCriticNotes, type CriticNote } from './critic';
 import { QUESTION_INSTRUCTIONS, QUESTION_SCHEMA, stubQuestions, toQuestionOrNull, type DraftQuestion } from './questions';
 import { rewriteSpec } from './block-rewrite';
@@ -297,7 +300,7 @@ export class LlmService {
           estimatedMinutes: 4,
         };
       },
-    ));
+    ), ctx.sourceDocs);
     return { blocks, text: lessonText(blocks), estimatedMinutes: Math.min(Math.max(Math.round(written.estimatedMinutes) || 4, 1), 30) };
   }
 

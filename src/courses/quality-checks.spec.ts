@@ -82,3 +82,20 @@ describe('AI reviewer notes', () => {
     expect(notes(lesson({ aiNotes: [1, ' ', null] }))).toEqual([]);
   });
 });
+
+describe('unsourced part checks', () => {
+  const part = (extra: Record<string, unknown>) => block('text', { heading: 'Part', body: words(40), ...extra });
+  const lesson = (...parts: unknown[]) => ({ id: 's', title: 'Fire exits', reviewedAt: null, blocks: [block('text', { variant: 'callout', body: 'Goal' }), ...parts, block('practice', { questions: [] })] });
+  const found = (l: unknown) => qualityChecks(({ aiGenerated: false, modules: [{ lessons: [l] }] }) as unknown as CourseTree).filter((c) => c.id.startsWith('chk_unsourced'));
+
+  it('counts the parts the document does not back', () => {
+    const c = found(lesson(part({ source: { document: 'A', quote: 'q' } }), part({ unsourced: true }), part({ unsourced: true })));
+    expect(c).toHaveLength(1);
+    expect(c[0].message).toContain('2 of 3 parts');
+  });
+
+  it('says nothing when every part is backed, or when there was no document', () => {
+    expect(found(lesson(part({ source: { document: 'A', quote: 'q' } })))).toEqual([]);
+    expect(found(lesson(part({})))).toEqual([]);
+  });
+});

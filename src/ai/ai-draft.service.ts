@@ -133,8 +133,8 @@ export class AiDraftService {
       await this.prisma.module.deleteMany({ where: { courseId } });
       stage('reading_brief', 'active');
       await publish();
-      const attachments = await this.prisma.aiAttachment.findMany({ where: { id: { in: attachmentIds }, orgId }, select: { text: true } });
-      const full: DraftContext = { ...ctx, sourceText: attachments.map((a) => a.text).join('\n\n') };
+      const attachments = await this.prisma.aiAttachment.findMany({ where: { id: { in: attachmentIds }, orgId }, select: { text: true, filename: true } });
+      const full: DraftContext = { ...ctx, sourceText: attachments.map((a) => a.text).join('\n\n'), sourceDocs: attachments.map((a) => ({ name: a.filename, text: a.text })) };
       stage('reading_brief', 'done');
       progressPct = 5;
 

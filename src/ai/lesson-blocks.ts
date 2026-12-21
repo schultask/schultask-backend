@@ -1,4 +1,5 @@
 import { sanitizeLessonHtml } from './sanitize-html';
+import { findCitation, type SourceDoc } from './citations';
 import { PLACEHOLDER_RATIOS } from '../courses/block-content';
 import { lessonDesignChecks } from '../courses/quality-checks';
 import { QUESTION_INSTRUCTIONS, QUESTION_SCHEMA, toQuestions, type DraftQuestion } from './questions';
@@ -16,7 +17,7 @@ export type StructuredLesson = {
   statement?: string;
   practiceStory?: string;
   steps?: { title: string; body: string }[];
-  chunks: { heading: string; bodyHtml: string }[];
+  chunks: { heading: string; bodyHtml: string; sourceQuote?: string }[];
   example: { title: string; text: string };
   selfCheck: { prompt: string; answer: string };
   takeaways: string[];
@@ -47,7 +48,7 @@ export const LESSON_SCHEMA = {
     steps: { type: 'array', items: { type: 'object', properties: { title: { type: 'string' }, body: { type: 'string' } }, required: ['title', 'body'], additionalProperties: false } },
     chunks: {
       type: 'array',
-      items: { type: 'object', properties: { heading: { type: 'string' }, bodyHtml: { type: 'string' } }, required: ['heading', 'bodyHtml'], additionalProperties: false },
+      items: { type: 'object', properties: { heading: { type: 'string' }, bodyHtml: { type: 'string' }, sourceQuote: { type: 'string' } }, required: ['heading', 'bodyHtml', 'sourceQuote'], additionalProperties: false },
     },
     example: { type: 'object', properties: { title: { type: 'string' }, text: { type: 'string' } }, required: ['title', 'text'], additionalProperties: false },
     selfCheck: { type: 'object', properties: { prompt: { type: 'string' }, answer: { type: 'string' } }, required: ['prompt', 'answer'], additionalProperties: false },
@@ -92,6 +93,7 @@ export const LESSON_INSTRUCTIONS =
   'statement: the one idea to remember from this lesson, as one short sentence of at most 20 words. It is shown in large type, so write it in normal sentence case, never in capitals. ' +
   'steps: three to six short steps only when the lesson teaches a procedure the learner follows in order, each with a title of a few words and one plain sentence. Otherwise an empty list. ' +
   'chunks: three small parts, each with a short heading that names one idea, and 50 to 90 words of HTML (use only p, ul, li, strong, em). Put the key terms in strong. Use a list when there are steps or items. ' +
+  'sourceQuote: only when source material is given, one sentence copied word for word from it that backs this chunk. If nothing in the source backs the chunk, leave it empty. Never make up a quote. Without source material it is always empty. ' +
   'example: a worked example with a short title and a plain text walk through of 3 to 5 sentences. ' +
   'selfCheck: one question the learner answers from memory, and the short correct answer. ' +
   'takeaways: three short points to remember. ' +
@@ -110,11 +112,14 @@ export function sentenceCase(text: string): string {
   return base.charAt(0).toUpperCase() + base.slice(1);
 }
 
-export function lessonBlocks(lesson: StructuredLesson): BlockDraft[] {
+export function lessonBlocks(lesson: StructuredLesson, docs: SourceDoc[] = []): BlockDraft[] {
   const chunks = (Array.isArray(lesson.chunks) ? lesson.chunks : []).slice(0, 5).flatMap((chunk) => {
     const heading = str(chunk?.heading, 120);
     const body = sanitizeLessonHtml(markdownToHtml(typeof chunk?.bodyHtml === 'string' ? chunk.bodyHtml : ''));
-    return heading && body ? [{ heading, body }] : [];
+    // With a source document every part is either backed by a real quote or marked as not backed.
+    const citation = docs.length > 0 ? findCitation(chunk?.sourceQuote, docs) : null;
+    const sourced = docs.length === 0 ? {} : citation ? { source: citation } : { unsourced: true };
+    return heading && body ? [{ heading, body, sourced }] : [];
   });
   if (chunks.length === 0) throw new Error('The AI returned an empty lesson');
 
@@ -133,9 +138,9 @@ export function lessonBlocks(lesson: StructuredLesson): BlockDraft[] {
   });
   const picturesAt = (position: number) => pictures.filter((p) => p.position === position).map((p) => p.block);
   blocks.unshift(...picturesAt(0));
-  chunks.forEach(({ heading, body }, i) => {
+  chunks.forEach(({ heading, body, sourced }, i) => {
     // A side picture comes first, so the lesson reads picture and text, then text and picture, in turn.
-    blocks.push(...picturesAt(i + 1), { type: 'text', contentJson: { heading, body: `<h3>${escape(heading)}</h3>${body}` } });
+    blocks.push(...picturesAt(i + 1), { type: 'text', contentJson: { heading, body: `<h3>${escape(heading)}</h3>${body}`, ...sourced } });
   });
 
   const steps = (Array.isArray(lesson.steps) ? lesson.steps : []).slice(0, 6).map((s) => ({ title: str(s?.title, 80), body: str(s?.body, 300) })).filter((s) => s.title && s.body);
@@ -208,6 +213,9 @@ const WORDS_PER_CHUNK = { min: 30, max: 150 };
 
 export function draftProblems(title: string, lesson: StructuredLesson, blocks: BlockDraft[]): string[] {
   const out: string[] = [];
+  const parts = blocks.filter((b) => b.type === 'text' && ('source' in b.contentJson || 'unsourced' in b.contentJson));
+  const unbacked = parts.filter((b) => 'unsourced' in b.contentJson).length;
+  if (parts.length > 0 && unbacked * 3 > parts.length) out.push(`${unbacked} of ${parts.length} chunks have no sourceQuote that appears word for word in the source material. Copy a real sentence, or write the chunk only from what the source says.`);
   const chunks = (Array.isArray(lesson.chunks) ? lesson.chunks : []).filter((c) => str(c?.heading, 120) && typeof c?.bodyHtml === 'string');
   if (chunks.length < 3) out.push(`Write three chunks. You wrote ${chunks.length}.`);
   chunks.forEach((c) => {
@@ -224,11 +232,11 @@ export function draftProblems(title: string, lesson: StructuredLesson, blocks: B
 
 // Writes a lesson and, when it breaks its own rules, asks once more with the problems named. The better of the
 // two drafts is kept, so a retry can never leave the author worse off. A failed call is not retried here.
-export async function draftLesson(title: string, write: (fixes: string[]) => Promise<StructuredLesson>): Promise<{ lesson: StructuredLesson; blocks: BlockDraft[] }> {
+export async function draftLesson(title: string, write: (fixes: string[]) => Promise<StructuredLesson>, docs: SourceDoc[] = []): Promise<{ lesson: StructuredLesson; blocks: BlockDraft[] }> {
   const attempt = async (fixes: string[]) => {
     const lesson = await write(fixes);
     try {
-      const blocks = lessonBlocks(lesson);
+      const blocks = lessonBlocks(lesson, docs);
       return { lesson, blocks, problems: draftProblems(title, lesson, blocks), error: null as Error | null };
     } catch (error) {
       return { lesson, blocks: [] as BlockDraft[], problems: ['The lesson had no usable parts. Write all of them.'], error: error as Error };

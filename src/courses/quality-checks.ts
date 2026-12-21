@@ -32,6 +32,7 @@ export function qualityChecks(course: CourseTree): QualityCheck[] {
   for (const lesson of lessons) checks.push(...lessonDesignChecks(lesson));
   checks.push(...untestedLessonChecks(lessons));
   checks.push(...reviewerNotes(lessons));
+  checks.push(...unsourcedChecks(lessons));
 
   let quizQuestions = 0;
   let withoutExplanation = 0;
@@ -79,6 +80,16 @@ export function qualityChecks(course: CourseTree): QualityCheck[] {
 
   return checks.sort((a, b) => rank[a.severity] - rank[b.severity]);
 }
+
+// A part the AI wrote from the author's document carries `source` when a quote was found in it, or `unsourced` when not.
+function unsourcedChecks(lessons: CourseTree['modules'][number]['lessons']): QualityCheck[] {
+  return lessons.flatMap((l) => {
+    const parts = l.blocks.filter((b) => b.type === 'text' && (hasKey(b.contentJson, 'source') || hasKey(b.contentJson, 'unsourced')));
+    const unbacked = parts.filter((b) => hasKey(b.contentJson, 'unsourced')).length;
+    return unbacked > 0 ? [{ id: `chk_unsourced_${l.id}`, severity: 'warning' as const, message: `Lesson "${l.title}" has ${unbacked} of ${plural(parts.length, 'part', 'parts')} that your document does not back. Check them against the document or remove them.`, lessonId: l.id }] : [];
+  });
+}
+const hasKey = (json: unknown, key: string) => !!json && typeof json === 'object' && key in json;
 
 // What the AI reviewer found weak, until a person has edited the lesson.
 function reviewerNotes(lessons: CourseTree['modules'][number]['lessons']): QualityCheck[] {

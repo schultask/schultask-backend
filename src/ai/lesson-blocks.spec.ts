@@ -186,3 +186,33 @@ describe('draftLesson', () => {
     expect(write).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('source citations', () => {
+  const docs = [{ name: 'Fire policy.pdf', text: 'All exits must stay clear at all times. Report blocked exits to the fire warden.' }];
+  const withQuotes = (...quotes: string[]) => good({ chunks: quotes.map((sourceQuote, i) => ({ heading: `Part ${i + 1}`, bodyHtml: words(70), sourceQuote })) });
+  const parts = (l: StructuredLesson) => lessonBlocks(l, docs).filter((b) => String(b.contentJson.heading ?? '').startsWith('Part')).map((b) => b.contentJson);
+
+  it('keeps a quote that is really in the document and names the document', () => {
+    expect(parts(withQuotes('All exits must stay clear at all times.'))[0]).toMatchObject({ source: { document: 'Fire policy.pdf', quote: 'All exits must stay clear at all times.' } });
+  });
+
+  it('marks a part whose quote is made up, or missing, as not backed', () => {
+    const found = parts(withQuotes('Fire doors must be locked after six in the evening.', ''));
+    expect(found.every((p) => p.unsourced === true && !('source' in p))).toBe(true);
+  });
+
+  it('adds nothing when there is no source document', () => {
+    const plain = lessonBlocks(withQuotes('All exits must stay clear at all times.')).map((b) => b.contentJson);
+    expect(plain.some((p) => 'source' in p || 'unsourced' in p)).toBe(false);
+  });
+
+  it('asks for a rewrite when too many parts are not backed, and keeps the draft that is better backed', async () => {
+    const bad = withQuotes('made up sentence that is not there', 'another one that is not there', 'All exits must stay clear at all times.');
+    const better = withQuotes('All exits must stay clear at all times.', 'Report blocked exits to the fire warden.', 'All exits must stay clear at all times.');
+    const write = jest.fn().mockResolvedValueOnce(bad).mockResolvedValueOnce(better);
+    const out = await draftLesson('Lesson', write, docs);
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(write.mock.calls[1][0][0]).toContain('sourceQuote');
+    expect(out.blocks.filter((b) => 'unsourced' in b.contentJson)).toHaveLength(0);
+  });
+});
