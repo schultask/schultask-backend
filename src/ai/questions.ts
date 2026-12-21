@@ -86,6 +86,9 @@ function toQuestion(raw: DraftQuestion, number: number): Record<string, unknown>
   }
 }
 
+// One drafted question, or null when it does not hold together. `number` only builds its id.
+export const toQuestionOrNull = toQuestion;
+
 export function toQuestions(raw: unknown, limit: number): Record<string, unknown>[] {
   const out: Record<string, unknown>[] = [];
   for (const item of Array.isArray(raw) ? raw : []) {

@@ -40,3 +40,28 @@ describe('lesson design checks', () => {
     expect(ids(course(block('video', null)))).toEqual([]);
   });
 });
+
+describe('untested lesson checks', () => {
+  const reading = (id: string, extra: unknown[] = []) => ({ id, title: `Lesson ${id}`, reviewedAt: null, blocks: [block('text', { variant: 'callout', body: 'Goal' }), block('text', { body: words(20) }), block('practice', { questions: [] }), ...extra] });
+  const quiz = (questions: unknown[]) => ({ id: 'q', title: 'Final quiz', reviewedAt: null, blocks: [block('quiz', { questions })] });
+  const tree = (...lessons: unknown[]) => ({ aiGenerated: false, modules: [{ lessons }] }) as unknown as CourseTree;
+  const untested = (t: CourseTree) => qualityChecks(t).filter((c) => c.id.startsWith('chk_untested')).map((c) => c.lessonId);
+  const q = (lessonId?: string) => ({ id: 'q1', prompt: 'Q?', options: [{ id: 'a', text: 'A' }], correctOptionId: 'a', ...(lessonId ? { lessonId } : {}) });
+
+  it('names a lesson that no quiz question tests', () => {
+    expect(untested(tree(reading('a'), reading('b'), quiz([q('a')])))).toEqual(['b']);
+  });
+
+  it('counts a practice block with questions as a test of its own lesson', () => {
+    const own = reading('b', [block('practice', { questions: [q()] })]);
+    expect(untested(tree(reading('a'), own, quiz([q('a')])))).toEqual([]);
+  });
+
+  it('says nothing when no question names its lesson, since it cannot tell', () => {
+    expect(untested(tree(reading('a'), reading('b'), quiz([q()])))).toEqual([]);
+  });
+
+  it('does not ask for a test of the quiz lesson itself', () => {
+    expect(untested(tree(reading('a'), quiz([q('a')])))).toEqual([]);
+  });
+});

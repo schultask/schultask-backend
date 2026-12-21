@@ -172,14 +172,15 @@ export class AiDraftService {
       const writer = async () => {
         while (next < tasks.length) {
           signal.throwIfAborted();
-          const { module, lesson } = tasks[next++];
+          const taskIndex = next++;
+          const { module, lesson } = tasks[taskIndex];
           lesson.state = 'writing';
           module.state = 'writing';
           await publish();
           try {
             const written = await this.llm.writeLesson(full, drafted.title, module.title, lesson.title, titles, signal);
             await this.saveLesson(lesson.lessonId!, written.blocks, written.estimatedMinutes);
-            texts.push(`${lesson.title}\n${written.text}`);
+            texts[taskIndex] = `Lesson ${taskIndex + 1}: ${lesson.title}\n${written.text}`;
             lesson.state = 'ready';
           } catch (err) {
             this.throwIfCancelled(signal);
@@ -203,7 +204,9 @@ export class AiDraftService {
       etaSeconds = null;
       await publish();
       try {
-        const questions = await this.llm.writeQuiz(full, drafted.title, texts, FINAL_QUIZ_QUESTIONS, signal);
+        const written = await this.llm.writeQuiz(full, drafted.title, texts.filter(Boolean), FINAL_QUIZ_QUESTIONS, signal);
+        // The model names the lesson a question tests by its number. Stored as the lesson id, so the course can check coverage.
+        const questions = written.map(({ lessonNumber, ...q }) => (lessonNumber !== undefined && tasks[lessonNumber - 1] ? { ...q, lessonId: tasks[lessonNumber - 1].lesson.lessonId } : q));
         await this.saveQuiz(quizLesson.lessonId!, questions);
         quizLesson.state = 'ready';
       } catch (err) {

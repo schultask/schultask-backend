@@ -26,7 +26,7 @@ export type WrittenLesson = { bodyHtml: string; estimatedMinutes: number };
 export type DraftedLesson = { blocks: BlockDraft[]; estimatedMinutes: number; text: string };
 export type SuggestAction = 'shorten' | 'add_example' | 'simplify' | 'translate_de';
 
-import { QUESTION_INSTRUCTIONS, QUESTION_SCHEMA, stubQuestions, toQuestions } from './questions';
+import { QUESTION_INSTRUCTIONS, QUESTION_SCHEMA, stubQuestions, toQuestionOrNull, type DraftQuestion } from './questions';
 import { rewriteSpec } from './block-rewrite';
 
 const SOURCE_CHARS = 15000;
@@ -300,22 +300,27 @@ export class LlmService {
     return { blocks, text: lessonText(blocks), estimatedMinutes: Math.min(Math.max(Math.round(written.estimatedMinutes) || 4, 1), 30) };
   }
 
-  async writeQuiz(ctx: DraftContext, course: string, lessonTexts: string[], questionCount: number, signal?: AbortSignal): Promise<Record<string, unknown>[]> {
+  // The final quiz. `lessonTexts` are labelled "Lesson N: title", and each question says which N it tests, so the course
+  // can show which lesson nothing tests. Questions come back with `lessonNumber`, which the caller turns into a lesson id.
+  async writeQuiz(ctx: DraftContext, course: string, lessonTexts: string[], questionCount: number, signal?: AbortSignal): Promise<(Record<string, unknown> & { lessonNumber?: number })[]> {
     const schema = {
       type: 'object',
-      properties: { questions: { type: 'array', items: QUESTION_SCHEMA } },
+      properties: { questions: { type: 'array', items: { ...QUESTION_SCHEMA, properties: { ...QUESTION_SCHEMA.properties, lesson: { type: 'integer' } }, required: [...QUESTION_SCHEMA.required, 'lesson'] } } },
       required: ['questions'],
       additionalProperties: false,
     };
-    const { questions } = await this.completeJson<{ questions: unknown[] }>(
+    const { questions } = await this.completeJson<{ questions: (DraftQuestion & { lesson?: number })[] }>(
       'quiz',
       schema,
-      `You write the final quiz of a corporate training course: exactly ${questionCount} questions. ${QUESTION_INSTRUCTIONS} Base them only on the lessons. Write in ${LANGUAGE_NAME[ctx.language]}.`,
+      `You write the final quiz of a corporate training course: exactly ${questionCount} questions. ${QUESTION_INSTRUCTIONS} Base them only on the lessons. Spread the questions over the lessons, so that every lesson is tested at least once when there are enough questions. lesson is the number N of the lesson the question tests. Write in ${LANGUAGE_NAME[ctx.language]}.`,
       `Course: ${course}\nLessons:\n${lessonTexts.join('\n---\n').slice(0, SOURCE_CHARS)}`,
       signal,
-      () => ({ questions: stubQuestions(questionCount) }),
+      () => ({ questions: stubQuestions(questionCount).map((q, i) => ({ ...q, lesson: (i % Math.max(lessonTexts.length, 1)) + 1 })) }),
     );
-    const valid = toQuestions(questions, questionCount);
+    const valid = (Array.isArray(questions) ? questions : []).flatMap((raw, i) => {
+      const q = toQuestionOrNull(raw, i + 1);
+      return q ? [{ ...q, ...(Number.isInteger(raw.lesson) && raw.lesson! >= 1 ? { lessonNumber: raw.lesson } : {}) }] : [];
+    }).slice(0, questionCount).map((q, i) => ({ ...q, id: `q_${i + 1}` }));
     if (valid.length === 0) throw new Error('The AI returned no usable quiz questions');
     return valid;
   }

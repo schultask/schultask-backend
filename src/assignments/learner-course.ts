@@ -53,6 +53,8 @@ export type QuizQuestion = {
   tolerance?: number;
   explanation?: string;
   topic?: string;
+  // The lesson this question tests, when the author or the AI said so. Never sent to learners.
+  lessonId?: string;
 };
 // maxAttempts: how many submissions the learner gets. Absent or 0 = unlimited.
 export type QuizContent = { questions: QuizQuestion[]; passingScorePct?: number; maxAttempts?: number };

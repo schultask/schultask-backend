@@ -30,6 +30,7 @@ export function qualityChecks(course: CourseTree): QualityCheck[] {
   }
 
   for (const lesson of lessons) checks.push(...lessonDesignChecks(lesson));
+  checks.push(...untestedLessonChecks(lessons));
 
   let quizQuestions = 0;
   let withoutExplanation = 0;
@@ -76,6 +77,18 @@ export function qualityChecks(course: CourseTree): QualityCheck[] {
   );
 
   return checks.sort((a, b) => rank[a.severity] - rank[b.severity]);
+}
+
+// Every lesson should be tested by something: a practice block of its own or a quiz question that names it.
+// Only courses whose quiz questions name their lessons are checked, since a plain quiz cannot tell us.
+function untestedLessonChecks(lessons: CourseTree['modules'][number]['lessons']): QualityCheck[] {
+  const quizQuestions = lessons.flatMap((l) => l.blocks.flatMap((b) => (b.type === 'quiz' && isQuizContent(b.contentJson) ? b.contentJson.questions : [])));
+  const tested = new Set(quizQuestions.flatMap((q) => (q.lessonId ? [q.lessonId] : [])));
+  if (tested.size === 0) return [];
+  return lessons
+    .filter((l) => l.blocks.some((b) => b.type === 'text') && !l.blocks.some((b) => b.type === 'quiz'))
+    .filter((l) => !tested.has(l.id) && !l.blocks.some((b) => b.type === 'practice' && isQuizContent(b.contentJson) && b.contentJson.questions.length > 0))
+    .map((l) => ({ id: `chk_untested_${l.id}`, severity: 'warning' as const, message: `Nothing tests lesson "${l.title}". Add a quiz question or a practice block for it.`, lessonId: l.id }));
 }
 
 // Lesson design, from what a learner meets. Warnings only, since a lesson can be right without them.
