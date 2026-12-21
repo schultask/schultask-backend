@@ -287,6 +287,7 @@ export class LlmService {
           selfCheck: { prompt: `What is ${lesson}?`, answer: `It is ${lesson}.` },
           takeaways: ['One', 'Two', 'Three'],
           terms: [],
+          practice: stubQuestions(2),
           explore: { kind: 'accordion', items: [1, 2, 3].map((n) => ({ title: `Item ${n}`, body: `About ${lesson} ${n}.`, date: '' })) },
           estimatedMinutes: 4,
         };

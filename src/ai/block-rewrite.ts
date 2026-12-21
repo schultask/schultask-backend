@@ -95,12 +95,12 @@ export function rewriteSpec(type: string, current: Json): RewriteSpec | null {
         return null;
     }
   }
-  if (type === 'quiz') {
+  if (type === 'quiz' || type === 'practice') {
     const count = Math.min(Math.max(rows(current.questions).length, 3), 8);
     return {
       name: 'quiz',
       schema: object({ questions: { type: 'array', items: QUESTION_SCHEMA } }),
-      task: `Exactly ${count} quiz questions. ${QUESTION_INSTRUCTIONS}`,
+      task: `Exactly ${count} ${type === 'practice' ? 'practice' : 'quiz'} questions. ${QUESTION_INSTRUCTIONS}`,
       build: (raw) => {
         const questions = toQuestions(raw.questions, count);
         return questions.length > 0 ? { ...current, questions } : null;

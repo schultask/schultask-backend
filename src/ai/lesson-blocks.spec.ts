@@ -73,4 +73,17 @@ describe('lessonBlocks', () => {
     expect(line.find((b) => b.type === 'interactive')?.contentJson).toMatchObject({ kind: 'timeline', events: [{ date: '1' }, { date: 'Day 2' }] });
     expect(lessonBlocks(lesson({ explore: { kind: 'accordion', items: [{ title: 'A', body: 'one', date: '' }] } })).some((b) => b.type === 'interactive' && b.contentJson.kind === 'accordion')).toBe(false);
   });
+
+  it('adds a practice block after the teaching parts and keeps only questions that hold together', () => {
+    const empty = { options: [], correct: [], pairs: [], answers: [], explanation: 'Why.', topic: 'T' };
+    const blocks = lessonBlocks(
+      lesson({ practice: [{ ...empty, type: 'single', prompt: 'Q?', options: ['A', 'B'], correct: [1] }, { ...empty, type: 'single', prompt: 'Broken', options: ['A'], correct: [] }] }),
+    );
+    const types = blocks.map((b) => b.type);
+    expect(types.filter((t) => t === 'practice')).toHaveLength(1);
+    const practice = blocks.find((b) => b.type === 'practice')!;
+    expect((practice.contentJson.questions as unknown[]).length).toBe(1);
+    expect(types.indexOf('practice')).toBeGreaterThan(blocks.findIndex((b) => b.contentJson.heading));
+    expect(lessonBlocks(lesson()).some((b) => b.type === 'practice')).toBe(false);
+  });
 });
