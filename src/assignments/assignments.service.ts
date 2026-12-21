@@ -11,7 +11,7 @@ import { CreateAssignmentDto } from './dto/create-assignment.dto';
 import { SubmitQuizDto } from './dto/submit-quiz.dto';
 import { courseTreeInclude, cycleStarts, loadLearnerActivity } from './learner-activity';
 import { AnswerQuestionDto } from './dto/answer-question.dto';
-import { correctAnswerText, correctOptionIds, givenAnswerText, isQuestionCorrect, learnerQuestion } from './grading';
+import { correctAnswerText, correctOptionIds, givenAnswerText, isGraded, isQuestionCorrect, learnerQuestion, personalityOutcome, recordedAnswer } from './grading';
 import { apiError } from '../common/api-error';
 import { AuditService } from '../audit/audit.service';
 import { GrantQuizAttemptsDto } from './dto/grant-quiz-attempts.dto';
@@ -399,6 +399,8 @@ export class AssignmentsService {
       correct: isQuestionCorrect(question, dto.answer),
       correctOptionIds: correctOptionIds(question),
       correctAnswerText: correctAnswerText(question),
+      // Where the right area is, for a hotspot question, so the learner can see it after answering.
+      ...(question.type === 'hotspot' ? { regions: question.regions } : {}),
       explanation: question.explanation ?? '',
     };
   }
@@ -413,10 +415,19 @@ export class AssignmentsService {
   ) {
     const { content } = await this.findQuizBlock(userId, enrollmentId, lessonId, blockId);
 
-    const questions = content.questions;
+    const questions = content.questions.filter(isGraded);
     const correctCount = questions.filter((q) => isQuestionCorrect(q, dto.answers[q.id])).length;
     const totalCount = questions.length;
-    const scorePct = Math.round((correctCount / totalCount) * 100);
+    // A quiz of only opinion questions has nothing to score, so it is passed once it is sent.
+    const scorePct = totalCount === 0 ? 100 : Math.round((correctCount / totalCount) * 100);
+    // What learners said to the questions that have no right answer. Kept on the event for the manager.
+    const responses = Object.fromEntries(
+      content.questions.filter((q) => !isGraded(q)).flatMap((q) => {
+        const value = recordedAnswer(q, dto.answers[q.id]);
+        return value === null ? [] : [[q.id, value]];
+      }),
+    );
+    const outcome = personalityOutcome(content.questions, dto.answers);
     // No threshold set (the common case for existing quizzes) means "any
     // score passes" — matches the pre-existing behavior exactly rather than
     // silently failing every quiz written before passingScorePct existed.
@@ -441,7 +452,7 @@ export class AssignmentsService {
           objectId: blockId,
           // `questions` keeps only right or wrong per question (never the answer
           // given); it feeds the question difficulty in course analytics.
-          result: { scorePct, correctCount, totalCount, passed, attemptNumber, questions: Object.fromEntries(questions.map((q) => [q.id, isQuestionCorrect(q, dto.answers[q.id])])) },
+          result: { scorePct, correctCount, totalCount, passed, attemptNumber, ...(Object.keys(responses).length > 0 ? { responses } : {}), ...(outcome ? { outcome } : {}), questions: Object.fromEntries(questions.map((q) => [q.id, isQuestionCorrect(q, dto.answers[q.id])])) },
         },
       });
       // A pass is what lets the lesson be completed (see completeLesson).
@@ -475,6 +486,7 @@ export class AssignmentsService {
       passed,
       passMarkPct,
       attemptNumber,
+      outcome,
       byTopic: [...topics].map(([topic, counts]) => ({ topic, ...counts })),
       toReview,
     };

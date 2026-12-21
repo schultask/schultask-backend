@@ -88,6 +88,27 @@
     return isFinite(parsed) ? parsed : null;
   }
 
+  // Opinion, text and outcome questions have no right answer, so they stay out of the score.
+  function isGraded(question) {
+    return question.type !== "survey" && question.type !== "essay" && question.type !== "personality";
+  }
+
+  function personalityOutcome(questions, answers) {
+    var counts = {};
+    var order = [];
+    questions.forEach(function (q) {
+      if (q.type !== "personality") return;
+      var chosen = (q.options || []).filter(function (o) { return o.id === answers[q.id]; })[0];
+      var outcome = chosen && chosen.outcome ? String(chosen.outcome).trim() : "";
+      if (!outcome) return;
+      if (!counts[outcome]) { counts[outcome] = 0; order.push(outcome); }
+      counts[outcome]++;
+    });
+    var best = null;
+    order.forEach(function (o) { if (best === null || counts[o] > counts[best]) best = o; });
+    return best;
+  }
+
   function isQuestionCorrect(question, answer) {
     var list = Array.isArray(answer) ? answer : null;
     switch (question.type) {
@@ -143,6 +164,19 @@
           })
         );
       }
+      case "hotspot": {
+        var m = /^(\d{1,3}(?:\.\d+)?),(\d{1,3}(?:\.\d+)?)$/.exec(typeof answer === "string" ? answer : "");
+        if (!m) return false;
+        var px = Number(m[1]);
+        var py = Number(m[2]);
+        return (question.regions || []).some(function (r) {
+          return px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h && px <= 100 && py <= 100;
+        });
+      }
+      case "survey":
+      case "essay":
+      case "personality":
+        return false;
       case "order": {
         var opts = question.options || [];
         return (
@@ -193,7 +227,7 @@
       allLessons.forEach(function (l) {
         var blockResults = (completed[l.id] && completed[l.id].blocks) || {};
         Object.keys(blockResults).forEach(function (blockId) {
-          if (typeof blockResults[blockId].scorePct === "number") {
+          if (typeof blockResults[blockId].scorePct === "number" && blockResults[blockId].graded !== 0) {
             quizScores.push(blockResults[blockId].scorePct);
           }
         });
@@ -377,6 +411,19 @@
         card.querySelector(".st-back").hidden = turned;
       });
     }
+    var finds = document.querySelectorAll(".st-find");
+    for (var f = 0; f < finds.length; f++) {
+      finds[f].addEventListener("click", function (e) {
+        var box = e.currentTarget.getBoundingClientRect();
+        var x = Math.min(100, Math.max(0, Math.round(((e.clientX - box.left) / box.width) * 1000) / 10));
+        var y = Math.min(100, Math.max(0, Math.round(((e.clientY - box.top) / box.height) * 1000) / 10));
+        e.currentTarget.querySelector("input").value = x + "," + y;
+        var marker = e.currentTarget.querySelector(".st-marker");
+        marker.style.left = x + "%";
+        marker.style.top = y + "%";
+        marker.hidden = false;
+      });
+    }
     var acks = document.querySelectorAll(".st-ack-btn");
     for (var a = 0; a < acks.length; a++) {
       acks[a].addEventListener("click", function (e) {
@@ -428,6 +475,18 @@
     if (q.type === "text" || q.type === "numeric") {
       return html + '<input type="text" class="st-gap" name="' + escapeHtml(name) + '"' + (q.type === "numeric" ? ' inputmode="decimal"' : "") + ' aria-label="Your answer" autocomplete="off" />';
     }
+    if (q.type === "hotspot") {
+      var img = q.imageAssetPath;
+      if (!img) return html + '<p class="st-empty">The picture for this question is missing.</p>';
+      return (
+        html +
+        '<p class="st-hint">Click the picture where the answer is.</p><div class="st-image-wrap st-find"><img src="' + escapeHtml(encodeURI(img)) + '" alt="" />' +
+        '<span class="st-marker" hidden></span><input type="hidden" name="' + escapeHtml(name) + '" /></div>'
+      );
+    }
+    if (q.type === "essay") {
+      return html + '<textarea class="st-essay" rows="4" maxlength="2000" name="' + escapeHtml(name) + '" aria-label="Your answer"></textarea>';
+    }
     if (q.type === "match") {
       var rights = (q.options || []).map(function (o) { return { value: o.id, label: o.text }; });
       (q.pairs || []).forEach(function (p, k) {
@@ -458,7 +517,7 @@
     if (q.type === "multiple") {
       return list.filter(function (el) { return el.checked; }).map(function (el) { return el.value; });
     }
-    if (q.type === "text" || q.type === "numeric") return list[0] ? list[0].value : "";
+    if (q.type === "text" || q.type === "numeric" || q.type === "hotspot" || q.type === "essay") return list[0] ? list[0].value : "";
     if (q.type === "fill_blank" || q.type === "match") {
       return list
         .sort(function (a, b) { return Number(a.getAttribute("data-index")) - Number(b.getAttribute("data-index")); })
@@ -500,6 +559,7 @@
         existing.scorePct +
         "% — " +
         (existing.passed ? "Passed" : "Not passed") +
+        (existing.outcome ? " · Your result: " + escapeHtml(existing.outcome) : "") +
         "</div>"
       );
     }
@@ -534,18 +594,24 @@
       e.preventDefault();
       var questions = block.questions || [];
       var correctCount = 0;
+      var graded = 0;
+      var answers = {};
       questions.forEach(function (q) {
         var answer = readAnswer(form, block, q);
+        answers[q.id] = answer;
+        if (!isGraded(q)) return;
+        graded++;
         if (isQuestionCorrect(q, answer)) correctCount++;
       });
-      var scorePct = Math.round((correctCount / questions.length) * 100);
+      var scorePct = graded === 0 ? 100 : Math.round((correctCount / graded) * 100);
+      var outcome = personalityOutcome(questions, answers);
       var passingScorePct = typeof block.passingScorePct === "number" ? block.passingScorePct : 0;
       var passed = scorePct >= passingScorePct;
 
       // recordQuizResult() triggers a full re-render; renderQuiz() reads
       // the result back out of `completed` on that next render (see
       // above) — there's no DOM node here worth writing to first.
-      recordQuizResult(lesson.id, blockId, { scorePct: scorePct, passed: passed });
+      recordQuizResult(lesson.id, blockId, { scorePct: scorePct, passed: passed, outcome: outcome, graded: graded });
     });
   }
 

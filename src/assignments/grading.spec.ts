@@ -1,4 +1,4 @@
-import { correctAnswerText, givenAnswerText, hasAnswerKey, isQuestionCorrect, learnerQuestion, type GradedQuestion } from './grading';
+import { correctAnswerText, givenAnswerText, hasAnswerKey, isGraded, isQuestionCorrect, learnerQuestion, personalityOutcome, recordedAnswer, type GradedQuestion } from './grading';
 
 const options = [
   { id: 'a', text: 'True' },
@@ -141,5 +141,59 @@ describe('ordering', () => {
     const shown = learnerQuestion({ ...q, id: 'q', prompt: 'Sort' }) as { options: { id: string }[] };
     expect(shown.options.map((o) => o.id)).not.toEqual(['a', 'b', 'c']);
     expect(shown.options).toHaveLength(3);
+  });
+});
+
+describe('hotspot questions', () => {
+  const q: GradedQuestion = { type: 'hotspot', options: [], imageBlockId: 'img', regions: [{ x: 10, y: 20, w: 30, h: 20 }, { x: 70, y: 70, w: 10, h: 10 }] };
+  it('is right for a click inside any region, edges included', () => {
+    expect(isQuestionCorrect(q, '25,30')).toBe(true);
+    expect(isQuestionCorrect(q, '75.5,70')).toBe(true);
+    expect(isQuestionCorrect(q, '10,20')).toBe(true);
+    expect(isQuestionCorrect(q, '50,50')).toBe(false);
+  });
+  it('refuses a malformed click', () => {
+    for (const bad of ['', 'x,y', '25', '25,30,1', '101,5', '-5,5', ['25', '30']]) expect(isQuestionCorrect(q, bad as string)).toBe(false);
+  });
+  it('needs an image and at least one region inside the picture', () => {
+    expect(hasAnswerKey(q)).toBe(true);
+    expect(hasAnswerKey({ ...q, imageBlockId: undefined })).toBe(false);
+    expect(hasAnswerKey({ ...q, regions: [] })).toBe(false);
+    expect(hasAnswerKey({ ...q, regions: [{ x: 90, y: 0, w: 20, h: 5 }] })).toBe(false);
+  });
+  it('does not send the regions to the learner', () => {
+    expect(JSON.stringify(learnerQuestion({ ...q, id: 'q' }))).not.toContain('regions');
+  });
+});
+
+describe('questions without a right answer', () => {
+  const survey: GradedQuestion = { type: 'survey', options };
+  const personality: GradedQuestion & { id: string } = { id: 'p1', type: 'personality', options: [{ id: 'a', text: 'Plan', outcome: 'Planner' }, { id: 'b', text: 'Wing it', outcome: 'Improviser' }] };
+  it('are not graded and never count as correct', () => {
+    for (const t of ['survey', 'essay', 'personality'] as const) {
+      expect(isGraded({ type: t, options })).toBe(false);
+      expect(isQuestionCorrect({ type: t, options }, 'a')).toBe(false);
+    }
+    expect(isGraded({ type: 'single', options })).toBe(true);
+  });
+  it('need the right setup to publish', () => {
+    expect(hasAnswerKey(survey)).toBe(true);
+    expect(hasAnswerKey({ type: 'survey', options: [options[0]] })).toBe(false);
+    expect(hasAnswerKey({ type: 'essay', options: [] })).toBe(true);
+    expect(hasAnswerKey(personality)).toBe(true);
+    expect(hasAnswerKey({ ...personality, options: [{ id: 'a', text: 'Plan', outcome: 'Planner' }, { id: 'b', text: 'Wing it' }] })).toBe(false);
+  });
+  it('keep only a valid choice or a trimmed, capped essay', () => {
+    expect(recordedAnswer(survey, 'a')).toBe('a');
+    expect(recordedAnswer(survey, 'zzz')).toBeNull();
+    expect(recordedAnswer({ type: 'essay', options: [] }, '  my view  ')).toBe('my view');
+    expect(recordedAnswer({ type: 'essay', options: [] }, 'x'.repeat(5000))).toHaveLength(2000);
+    expect(recordedAnswer({ type: 'essay', options: [] }, ['x'])).toBeNull();
+  });
+  it('pick the most chosen outcome, first reached on a tie', () => {
+    const second = { ...personality, id: 'p2' };
+    expect(personalityOutcome([personality, second], { p1: 'a', p2: 'a' })).toBe('Planner');
+    expect(personalityOutcome([personality, second], { p1: 'b', p2: 'a' })).toBe('Improviser');
+    expect(personalityOutcome([personality], {})).toBeNull();
   });
 });

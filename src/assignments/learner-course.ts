@@ -34,8 +34,10 @@ export function quizAccess(attemptsMade: number, passed: boolean, limit: number)
 export type QuizQuestion = {
   id: string;
   prompt: string;
-  options: { id: string; text: string }[];
-  type?: 'single' | 'multiple' | 'text' | 'numeric' | 'fill_blank' | 'match' | 'order';
+  options: { id: string; text: string; outcome?: string }[];
+  type?: 'single' | 'multiple' | 'text' | 'numeric' | 'fill_blank' | 'match' | 'order' | 'hotspot' | 'survey' | 'essay' | 'personality';
+  imageBlockId?: string;
+  regions?: { x: number; y: number; w: number; h: number }[];
   style?: 'words';
   blanks?: string[][];
   wordBank?: boolean;

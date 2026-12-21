@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { AppAbility } from '../casl/casl-ability.factory';
 import { isQuizContent } from '../assignments/learner-course';
+import { isGraded } from '../assignments/grading';
 import { CoursesService } from '../courses/courses.service';
 
 // Below this many answers a question's result could point at one person, so
@@ -107,7 +108,7 @@ export class AnalyticsService {
     }
 
     const questions = blocks.flatMap((block) =>
-      (isQuizContent(block.contentJson) ? block.contentJson.questions : []).map((q) => {
+      (isQuizContent(block.contentJson) ? block.contentJson.questions.filter(isGraded) : []).map((q) => {
         const t = tally.get(q.id) ?? { right: 0, total: 0 };
         const shown = t.total > 0 && (namedResults || t.total >= MIN_ANSWERS_ANONYMOUS);
         const correctPct = shown ? Math.round((t.right / t.total) * 100) : null;

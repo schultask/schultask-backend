@@ -1,4 +1,4 @@
-import { exportBlock, ExportAsset } from './export-blocks';
+import { exportBlock, exportLessonBlocks, ExportAsset } from './export-blocks';
 
 const row = (type: string, contentJson: unknown = null, extra: Partial<{ contentUrl: string; contentKey: string }> = {}) => ({
   id: 'b1',
@@ -6,6 +6,18 @@ const row = (type: string, contentJson: unknown = null, extra: Partial<{ content
   contentUrl: extra.contentUrl ?? null,
   contentKey: extra.contentKey ?? null,
   contentJson,
+});
+
+describe('exportLessonBlocks', () => {
+  it('points a hotspot question at the file of its image block', () => {
+    const assets: ExportAsset[] = [];
+    const image = { ...row('image', {}, { contentKey: 'k/p.png' }), id: 'img' };
+    const quiz = { ...row('quiz', { questions: [{ id: 'q', type: 'hotspot', imageBlockId: 'img', regions: [] }, { id: 'r', type: 'single', options: [] }] }), id: 'quiz' };
+    const out = exportLessonBlocks([quiz, image], assets);
+    const questions = out[0].questions as Record<string, unknown>[];
+    expect(questions[0].imageAssetPath).toBe('assets/img/p.png');
+    expect(questions[1]).not.toHaveProperty('imageAssetPath');
+  });
 });
 
 describe('exportBlock', () => {

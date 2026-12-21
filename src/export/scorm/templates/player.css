@@ -245,3 +245,8 @@ body {
 .st-select { font: inherit; padding: 4px 8px; margin: 0 4px; border: 1px solid #c9c9c5; border-radius: 6px; background: #fff; }
 .st-match { display: flex; align-items: center; gap: 12px; margin: 6px 0; }
 .st-match > span { flex: 1; }
+
+.st-find { cursor: crosshair; max-width: 100%; }
+.st-marker { position: absolute; width: 18px; height: 18px; border: 3px solid #fff; border-radius: 999px; background: #e5484d; transform: translate(-50%, -50%); box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4); pointer-events: none; }
+.st-essay { width: 100%; font: inherit; padding: 8px; border: 1px solid #c9c9c5; border-radius: 6px; }
+.st-hint { font-size: 0.85rem; color: #6b6f7a; margin: 4px 0; }

@@ -21,6 +21,18 @@ function asset(block: ExportBlockRow, assets: ExportAsset[]): string | undefined
   return name;
 }
 
+// A lesson's blocks. A hotspot question names an image block of the lesson, so its picture is looked up
+// among the exported image blocks and the question gets that file's path.
+export function exportLessonBlocks(blocks: ExportBlockRow[], assets: ExportAsset[]): Record<string, unknown>[] {
+  const exported = blocks.map((block) => exportBlock(block, assets));
+  const imagePath = new Map(exported.filter((b) => b.type === 'image').map((b) => [b.id as string, b.assetPath as string | undefined]));
+  for (const block of exported) {
+    if (block.type !== 'quiz') continue;
+    block.questions = (block.questions as Record<string, unknown>[]).map((q) => (q && q.type === 'hotspot' ? { ...q, imageAssetPath: imagePath.get(String(q.imageBlockId)) } : q));
+  }
+  return exported;
+}
+
 export function exportBlock(block: ExportBlockRow, assets: ExportAsset[]): Record<string, unknown> {
   const json = record(block.contentJson);
   const base = { id: block.id, type: block.type };

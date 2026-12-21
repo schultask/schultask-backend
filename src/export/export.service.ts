@@ -5,7 +5,7 @@ import { CoursesService } from '../courses/courses.service';
 import { StorageService } from '../storage/storage.service';
 import { AppAbility } from '../casl/casl-ability.factory';
 import { buildImsManifest } from './scorm/manifest';
-import { exportBlock, ExportAsset, ExportBlockRow } from './export-blocks';
+import { exportLessonBlocks, ExportAsset, ExportBlockRow } from './export-blocks';
 
 const TEMPLATES_DIR = path.join(__dirname, 'scorm', 'templates');
 const STATIC_TEMPLATE_FILES = ['index.html', 'player.js', 'player.css', 'scorm-api-wrapper.js', 'purify.min.js'];
@@ -42,7 +42,7 @@ export class ExportService {
         lessons: (module.lessons as LessonRow[]).map((lesson) => ({
           id: lesson.id,
           title: lesson.title,
-          blocks: lesson.blocks.map((block) => exportBlock(block, assets)),
+          blocks: exportLessonBlocks(lesson.blocks, assets),
         })),
       })),
     };
