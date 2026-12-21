@@ -1,0 +1,42 @@
+import { CourseTree } from '../assignments/learner-course';
+import { qualityChecks } from './quality-checks';
+
+const words = (n: number) => `<p>${Array(n).fill('word').join(' ')}</p>`;
+let order = 0;
+const block = (type: string, contentJson: unknown, extra: Record<string, unknown> = {}) => ({ id: `b${order}`, type, contentJson, contentKey: null, sortOrder: order++, ...extra });
+const course = (...blocks: ReturnType<typeof block>[]) =>
+  ({ aiGenerated: false, modules: [{ lessons: [{ id: 'l1', title: 'Fire', reviewedAt: null, blocks }] }] }) as unknown as CourseTree;
+const ids = (tree: CourseTree) => qualityChecks(tree).filter((c) => c.severity === 'warning').map((c) => c.id.replace('_l1', ''));
+const goal = () => block('text', { variant: 'callout', body: 'Goal' });
+const practice = () => block('practice', { questions: [] });
+
+describe('lesson design checks', () => {
+  beforeEach(() => (order = 0));
+
+  it('is quiet about a lesson with a goal, short text and something to do', () => {
+    expect(ids(course(goal(), block('text', { body: words(60) }), practice()))).toEqual([]);
+  });
+
+  it('warns when there is no goal box', () => {
+    expect(ids(course(block('text', { body: words(20) }), practice()))).toEqual(['chk_goal']);
+  });
+
+  it('warns when plain text runs on past 120 words, and a picture or other block ends the run', () => {
+    expect(ids(course(goal(), block('text', { body: words(70) }), block('text', { body: words(70) }), practice()))).toContain('chk_run');
+    expect(ids(course(goal(), block('text', { body: words(70) }), block('image', { placeholder: { ratio: '4:3', brief: 'x' } }), block('text', { body: words(70) }), practice()))).not.toContain('chk_run');
+  });
+
+  it('warns about an uploaded picture without alt text but not one that has it', () => {
+    const base = [goal(), block('text', { body: words(20) }), practice()];
+    expect(ids(course(...base, block('image', { alt: '' }, { contentKey: 'k' })))).toContain('chk_alt');
+    expect(ids(course(...base, block('image', { alt: 'A desk' }, { contentKey: 'k' })))).not.toContain('chk_alt');
+  });
+
+  it('warns when the lesson is only reading', () => {
+    expect(ids(course(goal(), block('text', { body: words(20) })))).toEqual(['chk_active']);
+  });
+
+  it('skips lessons with no text, such as a quiz or a video', () => {
+    expect(ids(course(block('video', null)))).toEqual([]);
+  });
+});

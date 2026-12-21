@@ -29,6 +29,8 @@ export function qualityChecks(course: CourseTree): QualityCheck[] {
     }
   }
 
+  for (const lesson of lessons) checks.push(...lessonDesignChecks(lesson));
+
   let quizQuestions = 0;
   let withoutExplanation = 0;
   let firstWithoutExplanation: string | null = null;
@@ -74,6 +76,44 @@ export function qualityChecks(course: CourseTree): QualityCheck[] {
   );
 
   return checks.sort((a, b) => rank[a.severity] - rank[b.severity]);
+}
+
+// Lesson design, from what a learner meets. Warnings only, since a lesson can be right without them.
+const MAX_TEXT_RUN_WORDS = 120;
+type LessonBlocks = CourseTree['modules'][number]['lessons'][number];
+
+const variantOf = (json: unknown) => (json as { variant?: unknown } | null)?.variant;
+const isPlainText = (b: LessonBlocks['blocks'][number]) => b.type === 'text' && (variantOf(b.contentJson) === undefined || variantOf(b.contentJson) === 'paragraph');
+const wordCount = (text: string) => text.split(/\s+/).filter(Boolean).length;
+
+function lessonDesignChecks(lesson: LessonBlocks): QualityCheck[] {
+  const blocks = [...lesson.blocks].sort((a, b) => a.sortOrder - b.sortOrder);
+  if (!blocks.some((b) => b.type === 'text')) return [];
+  const out: QualityCheck[] = [];
+  const warn = (id: string, message: string) => out.push({ id: `${id}_${lesson.id}`, severity: 'warning', message: `Lesson "${lesson.title}" ${message}`, lessonId: lesson.id });
+
+  if (!blocks.some((b) => b.type === 'text' && variantOf(b.contentJson) === 'callout')) {
+    warn('chk_goal', 'has no goal box. Start with what the learner will be able to do.');
+  }
+
+  // Plain paragraphs that follow each other form one run. Anything else, a picture included, ends it.
+  let run = 0;
+  let longest = 0;
+  for (const block of blocks) {
+    run = isPlainText(block) ? run + wordCount(textOf(block.contentJson)) : 0;
+    longest = Math.max(longest, run);
+  }
+  if (longest > MAX_TEXT_RUN_WORDS) {
+    warn('chk_run', `has ${longest} words of text in a row. Break it up after ${MAX_TEXT_RUN_WORDS} with a picture, a question or something to open.`);
+  }
+
+  const noAlt = blocks.filter((b) => b.type === 'image' && b.contentKey && !String((b.contentJson as { alt?: unknown } | null)?.alt ?? '').trim()).length;
+  if (noAlt > 0) warn('chk_alt', `has ${plural(noAlt, 'picture', 'pictures')} without alt text. Screen reader users cannot tell what ${noAlt === 1 ? 'it shows' : 'they show'}.`);
+
+  if (!blocks.some((b) => b.type === 'practice' || b.type === 'interactive' || b.type === 'quiz')) {
+    warn('chk_active', 'is only reading. Add a practice question or something to open.');
+  }
+  return out;
 }
 
 const hasPersonalData = (text: string) => EMAIL.test(text) || IBAN.test(text) || PHONE.test(text);
