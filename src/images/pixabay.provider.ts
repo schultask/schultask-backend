@@ -1,9 +1,12 @@
-import { Injectable } from '@nestjs/common';
+import { createHash } from 'crypto';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import type Redis from 'ioredis';
+import { REDIS_CLIENT } from '../redis/redis.module';
 
 // Searches free pictures and vectors. Pixabay is the first source. Its rules, from its API page: show where the
 // pictures come from beside the results, and download a picture you use instead of linking to it. Both are done
-// here and in the picker.
+// here and in the picker. A third rule is to cache every request for 24 hours, which is done in `call`.
 export type PictureKind = 'all' | 'illustration' | 'vector' | 'photo';
 
 export type PictureHit = {
@@ -21,6 +24,17 @@ export type PictureHit = {
 export type PictureFile = { buffer: Buffer; mimetype: string; extension: string; hit: PictureHit };
 
 const API = 'https://pixabay.com/api/';
+const CACHE_SECONDS = 24 * 60 * 60;
+
+// Pixabay answers 429 once a key passes 100 requests a minute. One key serves every company, so this matters.
+export class PictureRateLimitError extends Error {}
+
+// The languages Pixabay can search in. A company's language is used when it is on the list, else English.
+const LANGUAGES = new Set(['cs', 'da', 'de', 'en', 'es', 'fr', 'id', 'it', 'hu', 'nl', 'no', 'pl', 'pt', 'ro', 'sk', 'fi', 'sv', 'tr', 'vi', 'th', 'bg', 'ru', 'el', 'ja', 'ko', 'zh']);
+export const pixabayLang = (language: string): string => {
+  const base = language.toLowerCase().split(/[-_]/)[0];
+  return LANGUAGES.has(base) ? base : 'en';
+};
 export const MAX_PICTURE_BYTES = 8 * 1024 * 1024;
 const TYPES: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
 
@@ -50,23 +64,44 @@ const toHit = (r: RawHit): PictureHit => ({
 
 @Injectable()
 export class PixabayProvider {
-  constructor(private readonly config: ConfigService) {}
+  private readonly log = new Logger(PixabayProvider.name);
+
+  constructor(
+    private readonly config: ConfigService,
+    @Inject(REDIS_CLIENT) private readonly redis: Redis,
+  ) {}
 
   get available(): boolean {
     return Boolean(this.config.get<string>('PIXABAY_API_KEY'));
   }
 
+  // Results are public, so one cached answer serves every company that asks the same thing. That also keeps
+  // the shared key under Pixabay's limit. A cache that is down never blocks a search.
   private async call(params: Record<string, string>): Promise<RawHit[]> {
+    const cacheKey = `pixabay:${createHash('sha1').update(JSON.stringify(Object.entries(params).sort())).digest('hex')}`;
+    try {
+      const cached = await this.redis.get(cacheKey);
+      if (cached) return JSON.parse(cached) as RawHit[];
+    } catch (error) {
+      this.log.warn(`Picture cache read failed: ${(error as Error).message}`);
+    }
     const url = new URL(API);
     url.search = new URLSearchParams({ key: this.config.getOrThrow<string>('PIXABAY_API_KEY'), safesearch: 'true', ...params }).toString();
     const res = await fetch(url, { signal: AbortSignal.timeout(10_000) });
+    if (res.status === 429) throw new PictureRateLimitError('Picture search is over its limit');
     if (!res.ok) throw new Error(`Picture search answered ${res.status}`);
     const body = (await res.json()) as { hits?: RawHit[] };
-    return Array.isArray(body.hits) ? body.hits : [];
+    const hits = Array.isArray(body.hits) ? body.hits : [];
+    try {
+      await this.redis.set(cacheKey, JSON.stringify(hits), 'EX', CACHE_SECONDS);
+    } catch (error) {
+      this.log.warn(`Picture cache write failed: ${(error as Error).message}`);
+    }
+    return hits;
   }
 
-  async search(query: string, kind: PictureKind, wide: boolean): Promise<PictureHit[]> {
-    const hits = await this.call({ q: query.slice(0, 100), image_type: kind, orientation: wide ? 'horizontal' : 'all', per_page: '18' });
+  async search(query: string, kind: PictureKind, wide: boolean, language = 'en'): Promise<PictureHit[]> {
+    const hits = await this.call({ q: query.slice(0, 100), lang: pixabayLang(language), image_type: kind, orientation: wide ? 'horizontal' : 'all', per_page: '18' });
     return hits.map(toHit);
   }
 

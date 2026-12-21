@@ -1,10 +1,15 @@
-import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import type Redis from 'ioredis';
+import { REDIS_CLIENT } from '../redis/redis.module';
 import { PrismaService } from '../prisma/prisma.service';
 import { AppAbility } from '../casl/casl-ability.factory';
 import { CoursesService } from '../courses/courses.service';
 import { apiError } from '../common/api-error';
-import { PictureKind, PixabayProvider } from './pixabay.provider';
+import { PictureKind, PictureRateLimitError, PixabayProvider } from './pixabay.provider';
 import { PickPictureDto } from './pick-picture.dto';
+
+// One Pixabay key serves every company and allows 100 requests a minute, so each company gets a share of it.
+const COMPANY_REQUESTS_PER_MINUTE = 30;
 
 @Injectable()
 export class ImagesService {
@@ -12,6 +17,7 @@ export class ImagesService {
     private readonly prisma: PrismaService,
     private readonly provider: PixabayProvider,
     private readonly courses: CoursesService,
+    @Inject(REDIS_CLIENT) private readonly redis: Redis,
   ) {}
 
   // The company switch (off by default) and the server key must both be there.
@@ -22,13 +28,23 @@ export class ImagesService {
 
   private async assertOn(orgId: string) {
     if (!(await this.status(orgId)).enabled) throw new ForbiddenException('Picture search is switched off for this company');
+    const key = `pixabay-use:${orgId}:${Math.floor(Date.now() / 60_000)}`;
+    const used = await this.redis.incr(key);
+    if (used === 1) await this.redis.expire(key, 120);
+    if (used > COMPANY_REQUESTS_PER_MINUTE) throw this.busy();
+  }
+
+  private busy() {
+    return apiError(429, 'pictures_rate_limited', 'Too many picture searches right now. Try again in a minute.');
   }
 
   async search(orgId: string, query: string, kind: PictureKind, wide: boolean) {
     await this.assertOn(orgId);
+    const org = await this.prisma.organization.findUniqueOrThrow({ where: { id: orgId }, select: { defaultLanguage: true } });
     try {
-      return await this.provider.search(query, kind, wide);
-    } catch {
+      return await this.provider.search(query, kind, wide, org.defaultLanguage);
+    } catch (error) {
+      if (error instanceof PictureRateLimitError) throw this.busy();
       throw apiError(502, 'pictures_unavailable', 'The picture service did not answer. Try again.');
     }
   }
@@ -39,7 +55,8 @@ export class ImagesService {
     let file;
     try {
       file = await this.provider.download(dto.id);
-    } catch {
+    } catch (error) {
+      if (error instanceof PictureRateLimitError) throw this.busy();
       throw apiError(502, 'pictures_unavailable', 'That picture could not be loaded. Try another.');
     }
     const updated = await this.courses.setBlockContent(ability, dto.moduleId, dto.lessonId, dto.blockId, {
