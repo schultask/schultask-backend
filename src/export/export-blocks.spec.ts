@@ -58,4 +58,11 @@ describe('exportBlock', () => {
     const out = exportLessonBlocks([pending, filled], []);
     expect(out.map((b) => b.id)).toEqual(['filled']);
   });
+
+  it('keeps the fields of statement, quote and steps blocks and the hero role of an image', () => {
+    expect(exportBlock(row('text', { variant: 'statement', body: '<p>Big idea</p>' }), [])).toMatchObject({ variant: 'statement', body: '<p>Big idea</p>' });
+    expect(exportBlock(row('text', { variant: 'quote', body: '<p>Q</p>', label: 'Ada' }), [])).toMatchObject({ variant: 'quote', label: 'Ada' });
+    expect(exportBlock(row('text', { variant: 'steps', items: [{ title: 'A', body: 'a' }] }), [])).toMatchObject({ variant: 'steps', items: [{ title: 'A', body: 'a' }] });
+    expect(exportBlock(row('image', { role: 'hero' }, { contentKey: 'k' }), [])).toMatchObject({ role: 'hero' });
+  });
 });

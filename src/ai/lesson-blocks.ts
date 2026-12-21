@@ -10,6 +10,8 @@ import { QUESTION_INSTRUCTIONS, QUESTION_SCHEMA, toQuestions, type DraftQuestion
 export type StructuredLesson = {
   goal: string;
   scenario: string;
+  statement?: string;
+  steps?: { title: string; body: string }[];
   chunks: { heading: string; bodyHtml: string }[];
   example: { title: string; text: string };
   selfCheck: { prompt: string; answer: string };
@@ -35,6 +37,8 @@ export const LESSON_SCHEMA = {
   properties: {
     goal: { type: 'string' },
     scenario: { type: 'string' },
+    statement: { type: 'string' },
+    steps: { type: 'array', items: { type: 'object', properties: { title: { type: 'string' }, body: { type: 'string' } }, required: ['title', 'body'], additionalProperties: false } },
     chunks: {
       type: 'array',
       items: { type: 'object', properties: { heading: { type: 'string' }, bodyHtml: { type: 'string' } }, required: ['heading', 'bodyHtml'], additionalProperties: false },
@@ -70,7 +74,7 @@ export const LESSON_SCHEMA = {
     },
     estimatedMinutes: { type: 'integer' },
   },
-  required: ['goal', 'scenario', 'chunks', 'example', 'selfCheck', 'takeaways', 'terms', 'images', 'practice', 'explore', 'estimatedMinutes'],
+  required: ['goal', 'scenario', 'statement', 'steps', 'chunks', 'example', 'selfCheck', 'takeaways', 'terms', 'images', 'practice', 'explore', 'estimatedMinutes'],
   additionalProperties: false,
 } as const;
 
@@ -78,6 +82,8 @@ export const LESSON_INSTRUCTIONS =
   'Write the lesson in this order. ' +
   'goal: one sentence that starts with what the learner can do afterwards. ' +
   'scenario: two or three plain sentences with a realistic workplace situation that shows why this matters (no HTML). ' +
+  'statement: the one idea to remember from this lesson, as one short sentence of at most 20 words. It is shown in large type. ' +
+  'steps: three to six short steps only when the lesson teaches a procedure the learner follows in order, each with a title of a few words and one plain sentence. Otherwise an empty list. ' +
   'chunks: three small parts, each with a short heading that names one idea, and 50 to 90 words of HTML (use only p, ul, li, strong, em). Put the key terms in strong. Use a list when there are steps or items. ' +
   'example: a worked example with a short title and a plain text walk through of 3 to 5 sentences. ' +
   'selfCheck: one question the learner answers from memory, and the short correct answer. ' +
@@ -103,17 +109,22 @@ export function lessonBlocks(lesson: StructuredLesson): BlockDraft[] {
   if (goal) blocks.push({ type: 'text', contentJson: { variant: 'callout', label: 'You will learn', body: goal } });
   const scenario = str(lesson.scenario, 700);
   if (scenario) blocks.push({ type: 'text', contentJson: { body: `<p>${escape(scenario)}</p>` } });
+  const statement = str(lesson.statement, 200);
+  if (statement) blocks.push({ type: 'text', contentJson: { variant: 'statement', body: `<p>${escape(statement)}</p>` } });
   const pictures = (Array.isArray(lesson.images) ? lesson.images : []).slice(0, 3).flatMap((p) => {
     const brief = str(p?.brief, 300);
     const ratio = (PLACEHOLDER_RATIOS as readonly string[]).includes(String(p?.ratio)) ? String(p.ratio) : '16:9';
     const position = Number.isInteger(p?.position) ? Math.min(Math.max(p.position, 0), chunks.length) : 0;
-    return brief ? [{ position, block: { type: 'image' as const, contentJson: { placeholder: { ratio, brief }, alt: brief, caption: str(p?.caption, 200), size: position === 0 ? 'full' : 'medium', align: 'center' } } }] : [];
+    return brief ? [{ position, block: { type: 'image' as const, contentJson: { placeholder: { ratio, brief }, ...(position === 0 ? { role: 'hero' } : {}), alt: brief, caption: str(p?.caption, 200), size: position === 0 ? 'full' : 'medium', align: 'center' } } }] : [];
   });
   const picturesAt = (position: number) => pictures.filter((p) => p.position === position).map((p) => p.block);
   blocks.unshift(...picturesAt(0));
   chunks.forEach(({ heading, body }, i) => {
     blocks.push({ type: 'text', contentJson: { heading, body: `<h3>${escape(heading)}</h3>${body}` } }, ...picturesAt(i + 1));
   });
+
+  const steps = (Array.isArray(lesson.steps) ? lesson.steps : []).slice(0, 6).map((s) => ({ title: str(s?.title, 80), body: str(s?.body, 300) })).filter((s) => s.title && s.body);
+  if (steps.length >= 3) blocks.push({ type: 'text', contentJson: { variant: 'steps', items: steps } });
 
   const practice = toQuestions(lesson.practice, 3);
   if (practice.length > 0) blocks.push({ type: 'practice', contentJson: { questions: practice } });
@@ -166,6 +177,8 @@ export function lessonAsHtml(blocks: BlockDraft[]): string {
       if (b.type !== 'text') return [];
       const json = b.contentJson as Record<string, string>;
       if (json.variant === 'callout') return [`<blockquote><strong>${escape(json.label ?? '')}</strong> ${escape(json.body ?? '')}</blockquote>`];
+      if (json.variant === 'statement' || json.variant === 'quote') return [json.body ?? ''];
+      if (json.variant === 'steps') return [`<ol>${(b.contentJson.items as { title: string; body: string }[]).map((s) => `<li><strong>${escape(s.title)}</strong> ${escape(s.body)}</li>`).join('')}</ol>`];
       if (json.variant === 'example') return [`<h3>${escape(json.title ?? 'Example')}</h3><p>${escape(json.body ?? '')}</p>`];
       if (json.variant === 'self_check') return [`<h3>${escape(json.heading ?? 'Check yourself')}</h3><p>${escape(json.prompt ?? '')}</p><p><em>${escape(json.answer ?? '')}</em></p>`];
       return [json.body ?? ''];

@@ -19,9 +19,13 @@ describe('toQuestions', () => {
   });
 
   it('does not store the order in the ids, so the learner cannot read the answer from them', () => {
-    const [order] = toQuestions([q({ type: 'order', options: ['a', 'b', 'c', 'd'] })], 1) as Stored[];
-    const ids = order.options.map((o: { id: string }) => o.id);
-    expect([...ids].sort()).not.toEqual(ids);
+    // One draw of four random ids is sorted by chance 1 time in 24, so many draws must not all be sorted.
+    const sortedDraws = Array.from({ length: 40 }, () => {
+      const [order] = toQuestions([q({ type: 'order', options: ['a', 'b', 'c', 'd'] })], 1) as Stored[];
+      const ids = order.options.map((o: { id: string }) => o.id);
+      return [...ids].sort().join() === ids.join();
+    }).filter(Boolean).length;
+    expect(sortedDraws).toBeLessThan(40);
   });
 
   it('drops questions that do not hold together', () => {

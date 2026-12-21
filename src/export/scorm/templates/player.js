@@ -334,6 +334,17 @@
         '<details class="st-selfcheck"><summary>Check yourself: ' + escapeHtml(block.prompt) + "</summary><p>" + escapeHtml(block.answer) + "</p></details>"
       );
     }
+    if (block.variant === "statement") return '<div class="st-statement">' + sanitize(block.body) + "</div>";
+    if (block.variant === "quote") {
+      return '<blockquote class="st-quote">' + sanitize(block.body) + (block.label ? "<cite>" + escapeHtml(block.label) + "</cite>" : "") + "</blockquote>";
+    }
+    if (block.variant === "steps") {
+      var steps = '<ol class="st-steps">';
+      (block.items || []).forEach(function (item) {
+        steps += "<li><strong>" + escapeHtml(item.title) + "</strong><p>" + escapeHtml(item.body) + "</p></li>";
+      });
+      return steps + "</ol>";
+    }
     if (block.variant === "cards") {
       var cards = '<ol class="st-cards">';
       (block.items || []).forEach(function (item) {
@@ -352,7 +363,7 @@
   function renderImage(lesson, block) {
     if (!block.assetPath) return '<p class="st-empty">No image attached.</p>';
     var html =
-      '<figure class="st-figure" style="width:' + (IMAGE_WIDTH[block.size] || "100%") + ";margin:" + (IMAGE_MARGIN[block.align] || "0 auto 0 0") + '">' +
+      '<figure class="st-figure' + (block.role === "hero" ? " st-hero" : "") + '" style="width:' + (IMAGE_WIDTH[block.size] || "100%") + ";margin:" + (IMAGE_MARGIN[block.align] || "0 auto 0 0") + '">' +
       '<div class="st-image-wrap"><img src="' + escapeHtml(encodeURI(block.assetPath)) + '" alt="' + escapeHtml(block.alt || lesson.title) + '" />';
     (block.hotspots || []).forEach(function (h, i) {
       html +=

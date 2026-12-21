@@ -63,6 +63,7 @@ export function exportBlock(block: ExportBlockRow, assets: ExportAsset[]): Recor
         ...base,
         assetPath: asset(block, assets),
         alt: text(json.alt),
+        role: text(json.role) || undefined,
         caption: text(json.caption),
         size: text(json.size),
         align: text(json.align),

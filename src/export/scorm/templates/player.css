@@ -267,3 +267,15 @@ body {
 .st-feedback:empty { display: none; }
 .st-feedback.pass { background: #e8f6ee; color: #14633a; }
 .st-feedback.fail { background: #fdecec; color: #8a1f1f; }
+
+.st-statement { margin: 20px 0; padding: 22px 24px; background: #eef0ff; border-radius: 14px; font-size: 1.35rem; line-height: 1.35; font-weight: 700; color: #2b2f6b; }
+.st-statement p { margin: 0; }
+.st-quote { margin: 20px 0; padding: 4px 0 4px 18px; border-left: 4px solid #6c63ff; font-size: 1.15rem; font-style: italic; color: #2c2c34; }
+.st-quote p { margin: 0 0 6px; }
+.st-quote cite { display: block; font-size: 0.85rem; font-style: normal; color: #6b6f7a; }
+.st-steps { list-style: none; counter-reset: step; padding: 0; margin: 14px 0; }
+.st-steps li { counter-increment: step; position: relative; padding: 0 0 16px 46px; }
+.st-steps li::before { content: counter(step); position: absolute; left: 0; top: 0; width: 30px; height: 30px; border-radius: 50%; background: #6c63ff; color: #fff; font-weight: 700; display: flex; align-items: center; justify-content: center; }
+.st-steps li:not(:last-child)::after { content: ""; position: absolute; left: 14px; top: 34px; bottom: 4px; width: 2px; background: #d9d9ee; }
+.st-steps p { margin: 2px 0 0; }
+.st-hero img { border-radius: 16px; }

@@ -37,7 +37,15 @@ export function rewriteSpec(type: string, current: Json): RewriteSpec | null {
           build: (raw) => (str(raw.prompt, 500) && str(raw.answer, 800) ? { ...current, prompt: str(raw.prompt, 500), answer: str(raw.answer, 800) } : null),
         };
       case 'cards':
+      case 'steps':
         return null;
+      case 'statement':
+        return {
+          name: 'statement',
+          schema: object({ text: strings }),
+          task: 'The one idea to remember from this lesson, as one short sentence of at most 20 words.',
+          build: (raw) => (str(raw.text, 200) ? { ...current, body: `<p>${escape(str(raw.text, 200))}</p>` } : null),
+        };
       default:
         if (typeof current.heading === 'string') {
           return {

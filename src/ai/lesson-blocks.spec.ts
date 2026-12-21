@@ -104,4 +104,13 @@ describe('lessonBlocks', () => {
     expect(blocks[second - 1].contentJson.heading).toBeDefined();
     expect((images[1].contentJson.placeholder as { ratio: string }).ratio).toBe('4:3');
   });
+
+  it('adds a statement, makes the banner a hero and only keeps steps when there are at least three', () => {
+    const three = [1, 2, 3].map((n) => ({ title: `Step ${n}`, body: `Do ${n}` }));
+    const blocks = lessonBlocks(lesson({ statement: 'Keep exits clear.', steps: three, images: [{ position: 0, ratio: '16:9', brief: 'An office', caption: 'c' }] }));
+    expect(blocks.find((b) => b.contentJson.variant === 'statement')?.contentJson.body).toBe('<p>Keep exits clear.</p>');
+    expect(blocks[0].contentJson.role).toBe('hero');
+    expect(blocks.find((b) => b.contentJson.variant === 'steps')?.contentJson.items).toHaveLength(3);
+    expect(lessonBlocks(lesson({ steps: three.slice(0, 2) })).some((b) => b.contentJson.variant === 'steps')).toBe(false);
+  });
 });
