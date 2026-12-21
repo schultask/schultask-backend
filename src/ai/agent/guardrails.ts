@@ -7,26 +7,71 @@ export const MAX_SNIPPET_CHARS = 400;
 export const MAX_PAGE_CHARS = 6000;
 export const MAX_REPLY_CHARS = 8000;
 
+// The name of a guardrail, as written to the log and shown to admins.
+export type GuardrailRule =
+  | 'email'
+  | 'web_address'
+  | 'iban'
+  | 'phone_number'
+  | 'secret'
+  | 'blocked_term'
+  | 'query_length'
+  | 'page_address_unsafe'
+  | 'page_not_from_search'
+  | 'blocked_domain'
+  | 'injection_in_result'
+  | 'injection_in_page'
+  | 'unknown_link_removed'
+  | 'usage_limit'
+  | 'provider_error';
+
 // Things that must never leave our servers inside a search query.
-const QUERY_BLOCKLIST: { name: string; pattern: RegExp }[] = [
-  { name: 'an email address', pattern: /[^\s@]+@[^\s@]+\.[^\s@]+/ },
-  { name: 'a web address', pattern: /\b(?:https?:\/\/|www\.)\S+/i },
-  { name: 'an IBAN', pattern: /\b[A-Z]{2}\d{2}[A-Z0-9]{10,30}\b/ },
-  { name: 'a phone or account number', pattern: /(?:\d[\s().-]*){10,}/ },
-  { name: 'a secret or key', pattern: /\b(?:sk|pk|api[_-]?key|secret|token|password|passwort)\b[\s:=-]*\S{6,}/i },
+const QUERY_BLOCKLIST: { rule: GuardrailRule; name: string; pattern: RegExp }[] = [
+  { rule: 'email', name: 'an email address', pattern: /[^\s@]+@[^\s@]+\.[^\s@]+/ },
+  { rule: 'web_address', name: 'a web address', pattern: /\b(?:https?:\/\/|www\.)\S+/i },
+  { rule: 'iban', name: 'an IBAN', pattern: /\b[A-Z]{2}\d{2}[A-Z0-9]{10,30}\b/ },
+  { rule: 'phone_number', name: 'a phone or account number', pattern: /(?:\d[\s().-]*){10,}/ },
+  { rule: 'secret', name: 'a secret or key', pattern: /\b(?:sk|pk|api[_-]?key|secret|token|password|passwort)\b[\s:=-]*\S{6,}/i },
 ];
 
-export type Checked<T> = { ok: true; value: T } | { ok: false; reason: string };
+export type Checked<T> = { ok: true; value: T } | { ok: false; rule: GuardrailRule; reason: string; detail: string };
+
+export type QueryRules = { personalData: boolean; blockedTerms: readonly string[] };
+const DEFAULT_QUERY_RULES: QueryRules = { personalData: true, blockedTerms: [] };
+
+// The log keeps what was blocked, never the personal data itself: the match is replaced by its rule.
+function maskQuery(query: string): string {
+  let masked = query;
+  for (const rule of QUERY_BLOCKLIST) masked = masked.replace(new RegExp(rule.pattern.source, rule.pattern.flags.replace('g', '') + 'g'), `[${rule.rule}]`);
+  return masked.length > 80 ? `${masked.slice(0, 80)}…` : masked;
+}
 
 // The reason goes back to the model, so it can try again with safer words.
-export function checkSearchQuery(raw: string): Checked<string> {
+export function checkSearchQuery(raw: string, rules: QueryRules = DEFAULT_QUERY_RULES): Checked<string> {
   const query = raw.replace(/\s+/g, ' ').trim();
-  if (query.length < MIN_QUERY_CHARS) return { ok: false, reason: 'The search words are too short.' };
-  if (query.length > MAX_QUERY_CHARS) return { ok: false, reason: `The search words are too long (limit ${MAX_QUERY_CHARS} characters). Use a few key words.` };
-  for (const rule of QUERY_BLOCKLIST) {
-    if (rule.pattern.test(query)) return { ok: false, reason: `The search words contain ${rule.name}. Search with general topic words only.` };
+  if (query.length < MIN_QUERY_CHARS) return { ok: false, rule: 'query_length', reason: 'The search words are too short.', detail: `${query.length} characters` };
+  if (query.length > MAX_QUERY_CHARS) {
+    return { ok: false, rule: 'query_length', reason: `The search words are too long (limit ${MAX_QUERY_CHARS} characters). Use a few key words.`, detail: `${query.length} characters` };
+  }
+  const lower = query.toLowerCase();
+  if (rules.blockedTerms.some((term) => lower.includes(term.toLowerCase()))) {
+    return { ok: false, rule: 'blocked_term', reason: 'The search words contain a word that this company does not allow in web searches. Search with other general words.', detail: '(blocked word)' };
+  }
+  if (rules.personalData) {
+    for (const rule of QUERY_BLOCKLIST) {
+      if (rule.pattern.test(query)) return { ok: false, rule: rule.rule, reason: `The search words contain ${rule.name}. Search with general topic words only.`, detail: maskQuery(query) };
+    }
   }
   return { ok: true, value: query };
+}
+
+export function isBlockedDomain(url: string, blockedDomains: readonly string[]): boolean {
+  try {
+    const host = new URL(url).hostname.toLowerCase().replace(/^www\./, '');
+    return blockedDomains.some((d) => host === d || host.endsWith(`.${d}`));
+  } catch {
+    return false;
+  }
 }
 
 function isIpLiteral(host: string) {
@@ -34,22 +79,24 @@ function isIpLiteral(host: string) {
 }
 
 // A page may be read only if it came back from a search in this same run, and is a plain https address.
-export function checkPageUrl(raw: string, seen: ReadonlySet<string>): Checked<string> {
+export function checkPageUrl(raw: string, seen: ReadonlySet<string>, blockedDomains: readonly string[] = []): Checked<string> {
+  const unsafe = (reason: string): Checked<string> => ({ ok: false, rule: 'page_address_unsafe', reason, detail: raw.slice(0, 80) });
   let url: URL;
   try {
     url = new URL(raw);
   } catch {
-    return { ok: false, reason: 'That is not a valid web address.' };
+    return unsafe('That is not a valid web address.');
   }
   const host = url.hostname.toLowerCase();
-  if (url.protocol !== 'https:') return { ok: false, reason: 'Only https addresses can be read.' };
-  if (url.username || url.password) return { ok: false, reason: 'Addresses with a login are not allowed.' };
-  if (url.port && url.port !== '443') return { ok: false, reason: 'Addresses with a custom port are not allowed.' };
+  if (url.protocol !== 'https:') return unsafe('Only https addresses can be read.');
+  if (url.username || url.password) return unsafe('Addresses with a login are not allowed.');
+  if (url.port && url.port !== '443') return unsafe('Addresses with a custom port are not allowed.');
   if (isIpLiteral(host) || host === 'localhost' || !host.includes('.') || /\.(?:local|internal|localhost|lan|home|corp)$/.test(host)) {
-    return { ok: false, reason: 'Internal addresses are not allowed.' };
+    return unsafe('Internal addresses are not allowed.');
   }
   const normal = url.toString();
-  if (!seen.has(normal)) return { ok: false, reason: 'Only addresses returned by web_search in this chat can be read.' };
+  if (!seen.has(normal)) return { ok: false, rule: 'page_not_from_search', reason: 'Only addresses returned by web_search in this chat can be read.', detail: host };
+  if (isBlockedDomain(normal, blockedDomains)) return { ok: false, rule: 'blocked_domain', reason: 'This company does not allow reading this website.', detail: host };
   return { ok: true, value: normal };
 }
 
@@ -96,12 +143,17 @@ export function fenceUntrusted(kind: 'search_results' | 'page', body: string): s
 
 // The reply may only link to addresses a tool really returned. Anything else is removed,
 // so a poisoned page cannot make the assistant show a link of its own choosing.
-export function redactUnknownLinks(reply: string, seen: ReadonlySet<string>): string {
+export function redactUnknownLinks(reply: string, seen: ReadonlySet<string>, enabled = true): { text: string; removed: number } {
   const limited = reply.length > MAX_REPLY_CHARS ? `${reply.slice(0, MAX_REPLY_CHARS).trimEnd()}…` : reply;
-  return limited.replace(/https?:\/\/[^\s)\]>"']+/gi, (match) => {
+  if (!enabled) return { text: limited, removed: 0 };
+  let removed = 0;
+  const text = limited.replace(/https?:\/\/[^\s)\]>"']+/gi, (match) => {
     const trimmed = match.replace(/[.,;:!?]+$/, '');
     const tail = match.slice(trimmed.length);
     const normal = normalizeUrl(trimmed);
-    return normal && seen.has(normal) ? match : `[link removed]${tail}`;
+    if (normal && seen.has(normal)) return match;
+    removed += 1;
+    return `[link removed]${tail}`;
   });
+  return { text, removed };
 }

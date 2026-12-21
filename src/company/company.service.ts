@@ -9,6 +9,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { StorageService } from '../storage/storage.service';
 import { UpdateCompanyDto } from './dto/update-company.dto';
 import { UpdatePrivacyDto } from './dto/update-privacy.dto';
+import { resolveGuardrails } from '../ai/agent/guardrail-config';
 
 const MAX_LOGO_BYTES = 1024 * 1024;
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
@@ -128,6 +129,7 @@ export class CompanyService {
         draftingEnabled: org.aiDraftingEnabled,
         uploadedDocumentsAllowed: org.aiUploadedDocumentsAllowed,
         webSearchEnabled: org.aiWebSearchEnabled,
+        guardrails: resolveGuardrails(org.aiGuardrails),
         // False when the server has no search service set up: the switch then does nothing.
         webSearchAvailable: Boolean(this.config.get<string>('OPENSERP_URL')),
       },
@@ -142,6 +144,10 @@ export class CompanyService {
   }
 
   async updatePrivacy(orgId: string, dto: UpdatePrivacyDto) {
+    // The guardrail settings are merged into what is stored and checked again, so a partial update keeps the rest.
+    const guardrails = dto.ai?.guardrails
+      ? resolveGuardrails({ ...resolveGuardrails((await this.prisma.organization.findUniqueOrThrow({ where: { id: orgId }, select: { aiGuardrails: true } })).aiGuardrails), ...dto.ai.guardrails })
+      : undefined;
     const org = await this.prisma.organization.update({
       where: { id: orgId },
       data: {
@@ -149,6 +155,7 @@ export class CompanyService {
         aiDraftingEnabled: dto.ai?.draftingEnabled,
         aiUploadedDocumentsAllowed: dto.ai?.uploadedDocumentsAllowed,
         aiWebSearchEnabled: dto.ai?.webSearchEnabled,
+        aiGuardrails: guardrails,
         leaderboardEnabled: dto.leaderboard?.enabled,
         leaderboardPolicy: dto.leaderboard?.policy,
         publicCertificateVerification: dto.publicCertificateVerification,
@@ -156,6 +163,14 @@ export class CompanyService {
       },
     });
     return this.privacy(org);
+  }
+
+  // Newest first, with the person's name. Former members keep their rows.
+  async aiGuardrailLog(orgId: string) {
+    const rows = await this.prisma.aiGuardrailEvent.findMany({ where: { orgId }, orderBy: { createdAt: 'desc' }, take: 200 });
+    const users = await this.prisma.user.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.userId))] } }, select: { id: true, name: true } });
+    const names = new Map(users.map((u) => [u.id, u.name]));
+    return rows.map((r) => ({ id: r.id, createdAt: r.createdAt.toISOString(), user: names.get(r.userId) ?? 'Former member', tool: r.tool, rule: r.rule, detail: r.detail }));
   }
 
   async aiDraftsLog(orgId: string) {

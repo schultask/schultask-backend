@@ -54,6 +54,7 @@ model Organization {
   aiDraftingEnabled             Boolean            @default(true) @map("ai_drafting_enabled")
   aiUploadedDocumentsAllowed    Boolean            @default(true) @map("ai_uploaded_documents_allowed")
   aiWebSearchEnabled            Boolean            @default(false) @map("ai_web_search_enabled")
+  aiGuardrails                  Json?              @map("ai_guardrails")
   // AI requests the company may start in a calendar month (FA1.2.9); null = no limit.
   aiMonthlyLimit                Int?               @default(500) @map("ai_monthly_limit")
   publicCertificateVerification Boolean            @default(true) @map("public_certificate_verification")
@@ -68,6 +69,7 @@ model Organization {
   addons                        Addon[]
   seatRequests                  SeatRequest[]
   aiDraftLogs                   AiDraftLog[]
+  aiGuardrailEvents             AiGuardrailEvent[]
   owner                         User?              @relation("OrgOwner", fields: [ownerId], references: [id], onDelete: SetNull)
 
   @@map("organizations")
@@ -712,6 +714,23 @@ model SeatRequest {
 }
 
 // Which content AI drafted and who asked; never the uploaded documents.
+// One thing the chat agent's guardrails blocked or removed. The detail is masked: it never holds the
+// personal data that was blocked.
+model AiGuardrailEvent {
+  id        String   @id @default(uuid())
+  orgId     String   @map("org_id")
+  userId    String   @map("user_id")
+  tool      String
+  rule      String
+  detail    String   @default("")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [orgId], references: [id])
+
+  @@index([orgId, createdAt])
+  @@map("ai_guardrail_events")
+}
+
 model AiDraftLog {
   id                   String   @id @default(uuid())
   orgId                String   @map("org_id")

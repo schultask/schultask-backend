@@ -103,6 +103,14 @@ export class CompanyController {
     return this.audit.list(user.orgId, Math.max(page ?? 1, 1));
   }
 
+  // What the AI chat's guardrails blocked, and for which person. Masked: no blocked personal data.
+  @Get('company/ai-guardrail-log')
+  @UseGuards(JwtAuthGuard, AbilityGuard)
+  @CheckAbility('read', 'Company')
+  aiGuardrailLog(@CurrentUser() user: CurrentUserPayload) {
+    return this.company.aiGuardrailLog(user.orgId);
+  }
+
   @Get('company/ai-drafts-log')
   @UseGuards(JwtAuthGuard, AbilityGuard)
   @CheckAbility('read', 'Company')

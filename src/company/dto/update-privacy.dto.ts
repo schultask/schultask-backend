@@ -1,5 +1,19 @@
 import { Type } from 'class-transformer';
-import { IsBoolean, IsIn, IsInt, IsOptional, Max, Min, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsInt, IsOptional, IsString, Max, MaxLength, Min, MinLength, ValidateNested } from 'class-validator';
+
+class GuardrailsDto {
+  @IsOptional() @IsBoolean() personalData?: boolean;
+  @IsOptional() @IsBoolean() injection?: boolean;
+  @IsOptional() @IsBoolean() unknownLinks?: boolean;
+  @IsOptional() @IsInt() @Min(1) @Max(5) maxSearches?: number;
+  @IsOptional() @IsInt() @Min(0) @Max(3) maxPageReads?: number;
+
+  @IsOptional() @IsArray() @ArrayMaxSize(50) @IsString({ each: true }) @MinLength(2, { each: true }) @MaxLength(60, { each: true })
+  blockedTerms?: string[];
+
+  @IsOptional() @IsArray() @ArrayMaxSize(100) @IsString({ each: true }) @MinLength(3, { each: true }) @MaxLength(100, { each: true })
+  blockedDomains?: string[];
+}
 
 class AiDto {
   @IsOptional()
@@ -13,6 +27,11 @@ class AiDto {
   @IsOptional()
   @IsBoolean()
   webSearchEnabled?: boolean;
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => GuardrailsDto)
+  guardrails?: GuardrailsDto;
 }
 
 class LeaderboardDto {

@@ -81,13 +81,14 @@ export class AiController {
   @CheckAbility('create', 'Course')
   async chat(@CurrentUser() user: CurrentUserPayload, @Body() dto: ChatDto) {
     await this.assertDraftingEnabled(user.orgId);
-    if (dto.webSearch && !(await this.webSearchAllowed(user.orgId))) {
+    const webSearch = dto.tools?.includes('web_search') === true;
+    if (webSearch && !(await this.webSearchAllowed(user.orgId))) {
       throw apiError(403, 'web_search_off', 'Web search is switched off for this company.');
     }
     await this.usage.consume(user.orgId, 'chat');
     try {
-      if (!dto.webSearch) return { reply: await this.llm.chat(dto.messages), sources: [] };
-      return await this.chatAgent.reply(user.orgId, dto.messages);
+      if (!webSearch) return { reply: await this.llm.chat(dto.messages), sources: [] };
+      return await this.chatAgent.reply({ orgId: user.orgId, userId: user.id }, dto.messages);
     } catch {
       throw apiError(502, 'ai_unavailable', 'The AI service did not answer. Try again.');
     }
@@ -95,7 +96,7 @@ export class AiController {
 
   // Web search needs the company switch (off by default) and a search service on the server.
   private async webSearchAllowed(orgId: string) {
-    if (!this.chatAgent.webSearchAvailable) return false;
+    if (!this.chatAgent.availableTools.includes('web_search')) return false;
     const org = await this.prisma.organization.findUniqueOrThrow({ where: { id: orgId }, select: { aiWebSearchEnabled: true } });
     return org.aiWebSearchEnabled;
   }
@@ -104,7 +105,7 @@ export class AiController {
   @Get('capabilities')
   @CheckAbility('create', 'Course')
   async capabilities(@CurrentUser() user: CurrentUserPayload) {
-    return { webSearch: await this.webSearchAllowed(user.orgId) };
+    return { tools: (await this.webSearchAllowed(user.orgId)) ? ['web_search'] : [] };
   }
 
   // The size check lives in the service (it answers with a code); the

@@ -1,7 +1,8 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { z } from 'zod';
-import { MAX_PAGE_CHARS, MAX_SNIPPET_CHARS, cleanUntrusted, looksLikeInjection, normalizeUrl } from './guardrails';
+import type { GuardrailConfig } from './guardrail-config';
+import { GuardrailRule, MAX_PAGE_CHARS, MAX_SNIPPET_CHARS, cleanUntrusted, isBlockedDomain, looksLikeInjection, normalizeUrl } from './guardrails';
 import { ProviderGuard } from './provider-guard';
 
 const MAX_RESULTS = 5;
@@ -16,6 +17,9 @@ const SearchResponse = z.object({
 });
 
 export type SearchHit = { title: string; url: string; snippet: string };
+// A result or page the client dropped, so the caller can write it to the guardrail log.
+export type Dropped = { rule: GuardrailRule; detail: string };
+type ClientRules = Pick<GuardrailConfig, 'injection' | 'blockedDomains'>;
 
 // The one place that talks to the self-hosted OpenSERP service (REST). It is only reachable on the
 // internal network. The model never sets the engine, the result count or any other parameter.
@@ -61,37 +65,43 @@ export class OpenSerpClient {
     return Buffer.concat(chunks).toString('utf8');
   }
 
-  async search(query: string): Promise<SearchHit[]> {
+  async search(query: string, rules: ClientRules): Promise<{ hits: SearchHit[]; dropped: Dropped[] }> {
     const started = Date.now();
     const text = await this.guard.run(() => this.fetchText(`/${this.engine}/search`, { text: query, limit: String(MAX_RESULTS) }, SEARCH_TIMEOUT_MS));
     const parsed = SearchResponse.parse(JSON.parse(text));
     const hits: SearchHit[] = [];
+    const dropped: Dropped[] = [];
     for (const item of parsed.results) {
       const url = normalizeUrl(item.url);
       if (!url || (item.type && item.type !== 'organic')) continue;
       const title = cleanUntrusted(item.title, 200);
       const snippet = cleanUntrusted(item.snippet ?? '', MAX_SNIPPET_CHARS);
-      if (looksLikeInjection(`${title}\n${snippet}`)) {
+      if (isBlockedDomain(url, rules.blockedDomains)) {
+        dropped.push({ rule: 'blocked_domain', detail: new URL(url).hostname });
+        continue;
+      }
+      if (rules.injection && looksLikeInjection(`${title}\n${snippet}`)) {
         this.logger.warn(`Dropped a search result that looks like prompt injection (${new URL(url).hostname})`);
+        dropped.push({ rule: 'injection_in_result', detail: new URL(url).hostname });
         continue;
       }
       hits.push({ title, url, snippet });
       if (hits.length === MAX_RESULTS) break;
     }
     this.logger.log(`web_search: ${hits.length} results in ${Date.now() - started} ms`);
-    return hits;
+    return { hits, dropped };
   }
 
-  // Returns null when the page text looks like it tries to steer the model.
-  async readPage(url: string): Promise<string | null> {
+  // Returns null text when the page looks like it tries to steer the model.
+  async readPage(url: string, rules: ClientRules): Promise<{ text: string | null; dropped?: Dropped }> {
     const started = Date.now();
     const text = await this.guard.run(() => this.fetchText('/extract', { url, mode: 'fast', format: 'markdown' }, PAGE_TIMEOUT_MS));
     const cleaned = cleanUntrusted(text, MAX_PAGE_CHARS);
     this.logger.log(`read_web_page: ${cleaned.length} characters in ${Date.now() - started} ms (${new URL(url).hostname})`);
-    if (looksLikeInjection(cleaned)) {
+    if (rules.injection && looksLikeInjection(cleaned)) {
       this.logger.warn(`Dropped a page that looks like prompt injection (${new URL(url).hostname})`);
-      return null;
+      return { text: null, dropped: { rule: 'injection_in_page', detail: new URL(url).hostname } };
     }
-    return cleaned;
+    return { text: cleaned };
   }
 }
