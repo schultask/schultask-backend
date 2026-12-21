@@ -1,5 +1,5 @@
 import { isUnfilledPlaceholder } from '../courses/block-content';
-import { lessonPages } from '../courses/lesson-pages';
+import { explodeLongText, lessonPages } from '../courses/lesson-pages';
 
 // How each lesson block is written into the SCORM package's course-data.js. The offline player
 // (scorm/templates/player.js) reads exactly these fields. Files that must ship in the zip are
@@ -27,7 +27,7 @@ function asset(block: ExportBlockRow, assets: ExportAsset[]): string | undefined
 // A lesson's blocks. A hotspot question names an image block of the lesson, so its picture is looked up
 // among the exported image blocks and the question gets that file's path.
 export function exportLessonBlocks(blocks: ExportBlockRow[], assets: ExportAsset[]): Record<string, unknown>[] {
-  const shown = blocks.filter((block) => !isUnfilledPlaceholder(block));
+  const shown = explodeLongText(blocks.filter((block) => !isUnfilledPlaceholder(block)));
   const pages = lessonPages(shown);
   // `page` is what the offline player groups by, so it shows the lesson one page at a time like the app does.
   const exported: Record<string, unknown>[] = shown.map((block, i) => ({ ...exportBlock(block, assets), page: pages[i] }));
