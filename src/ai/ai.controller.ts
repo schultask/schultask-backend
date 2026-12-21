@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, ForbiddenException, Get, HttpCode, NotFoundException, Param, Post, Req, Res, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, HttpCode, NotFoundException, Param, Post, Req, Res, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
@@ -125,6 +125,33 @@ export class AiController {
 
   // The size check lives in the service (it answers with a code); the
   // interceptor's limit is only a hard stop for much larger bodies.
+  // The documents a course was written from. A regenerate reads them again and cites them.
+  @Get('courses/:id/sources')
+  @CheckAbility('update', 'Course')
+  async listSources(@Req() req: AbilityRequest, @CurrentUser() user: CurrentUserPayload, @Param('id') id: string) {
+    await this.courses.findCourseOrThrow(req.ability, id, 'update');
+    return this.attachments.listFor(user.orgId, id);
+  }
+
+  @Post('courses/:id/sources')
+  @CheckAbility('update', 'Course')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_ATTACHMENT_BYTES * 2 } }))
+  async addSource(@Req() req: AbilityRequest, @CurrentUser() user: CurrentUserPayload, @Param('id') id: string, @UploadedFile() file?: Express.Multer.File) {
+    if (!file) throw new BadRequestException('No file uploaded');
+    await this.courses.findCourseOrThrow(req.ability, id, 'update');
+    await this.assertDraftingEnabled(user.orgId);
+    await this.assertUploadsAllowed(user.orgId);
+    return this.attachments.addTo(user, id, file);
+  }
+
+  @Delete('courses/:id/sources/:sourceId')
+  @HttpCode(204)
+  @CheckAbility('update', 'Course')
+  async removeSource(@Req() req: AbilityRequest, @CurrentUser() user: CurrentUserPayload, @Param('id') id: string, @Param('sourceId') sourceId: string) {
+    await this.courses.findCourseOrThrow(req.ability, id, 'update');
+    await this.attachments.removeFrom(user.orgId, id, sourceId);
+  }
+
   @Post('attachments')
   @CheckAbility('create', 'Course')
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_ATTACHMENT_BYTES * 2 } }))

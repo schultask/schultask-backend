@@ -33,6 +33,24 @@ export class AiAttachmentsService {
     return { id: row.id };
   }
 
+  // The documents a course is written from, newest last. Only the size is given, never the text.
+  async listFor(orgId: string, courseId: string) {
+    const rows = await this.prisma.aiAttachment.findMany({ where: { orgId, courseId }, orderBy: { createdAt: 'asc' }, select: { id: true, filename: true, text: true, createdAt: true } });
+    return rows.map((r) => ({ id: r.id, filename: r.filename, characters: r.text.length, addedAt: r.createdAt.toISOString() }));
+  }
+
+  // Reads a file and keeps it as a source of the course, in one step.
+  async addTo(user: { id: string; orgId: string }, courseId: string, file: Express.Multer.File) {
+    const { id } = await this.add(user, file);
+    await this.prisma.aiAttachment.update({ where: { id }, data: { courseId } });
+    return { id };
+  }
+
+  async removeFrom(orgId: string, courseId: string, id: string) {
+    const { count } = await this.prisma.aiAttachment.deleteMany({ where: { id, orgId, courseId } });
+    if (count === 0) throw apiError(404, 'source_not_found', 'Source not found');
+  }
+
   // A file a draft course uses stays with that course. This deletes the ones never used.
   @Cron('0 4 * * *')
   async deleteStale() {
