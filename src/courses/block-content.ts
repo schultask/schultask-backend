@@ -30,6 +30,18 @@ function interactiveProblem(json: unknown): string | null {
   }
 }
 
+// A picture the AI asked for and nobody has added yet. It is a dummy box in the editor, with the shape
+// of the picture and a line about what it should show. The learner and the export never get it.
+export const PLACEHOLDER_RATIOS = ['16:9', '4:3', '3:2', '1:1'] as const;
+
+export function isUnfilledPlaceholder(block: { type: string; contentKey: string | null; contentJson: unknown }): boolean {
+  return block.type === 'image' && !block.contentKey && isObject(block.contentJson) && isObject(block.contentJson.placeholder);
+}
+
+function placeholderProblem(value: unknown): string | null {
+  return isObject(value) && (PLACEHOLDER_RATIOS as readonly string[]).includes(String(value.ratio)) && isText(value.brief, 400) ? null : 'The picture placeholder is not valid.';
+}
+
 // Hotspots sit on an image block: a pin at x, y (percent of the image) with a tip that opens on click.
 export function hotspotsProblem(value: unknown): string | null {
   const ok = items(value, MAX_HOTSPOTS, (h) => isText(h.id, 40) && typeof h.x === 'number' && h.x >= 0 && h.x <= 100 && typeof h.y === 'number' && h.y >= 0 && h.y <= 100 && isText(h.title, 200) && isText(h.body, 1000));
@@ -41,6 +53,9 @@ export function blockContentProblem(type: string, json: unknown): string | null 
   if (json === undefined || json === null) return null;
   if (type === 'interactive') return interactiveProblem(json);
   if (type === 'practice') return isObject(json) && Array.isArray(json.questions) && json.questions.length <= MAX_ITEMS ? null : 'The practice questions are not valid.';
-  if (type === 'image' && isObject(json) && json.hotspots !== undefined) return hotspotsProblem(json.hotspots);
+  if (type === 'image' && isObject(json)) {
+    if (json.placeholder !== undefined) return placeholderProblem(json.placeholder);
+    if (json.hotspots !== undefined) return hotspotsProblem(json.hotspots);
+  }
   return null;
 }

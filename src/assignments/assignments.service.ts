@@ -1,3 +1,4 @@
+import { isUnfilledPlaceholder } from '../courses/block-content';
 import { BadRequestException, HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
 import { accessibleBy } from '@casl/prisma';
 import { EnrollmentStatus } from '@prisma/client';
@@ -299,7 +300,7 @@ export class AssignmentsService {
           ...module,
           lessons: module.lessons.map((lesson) => ({
             ...lesson,
-            blocks: lesson.blocks.map((block) => {
+            blocks: lesson.blocks.filter((block) => !isUnfilledPlaceholder(block)).map((block) => {
               if ((block.type !== 'quiz' && block.type !== 'practice') || !isQuizContent(block.contentJson)) return block;
               return {
                 ...block,

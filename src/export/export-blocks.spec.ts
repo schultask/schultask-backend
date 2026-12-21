@@ -51,4 +51,11 @@ describe('exportBlock', () => {
     expect(out).toMatchObject({ type: 'practice', questions: [{ id: 'q1' }] });
     expect(out.passingScorePct).toBeUndefined();
   });
+
+  it('leaves out a picture nobody added yet and keeps one that was uploaded', () => {
+    const pending = { ...row('image', { placeholder: { ratio: '16:9', brief: 'An office' } }), id: 'pending' };
+    const filled = { ...row('image', { placeholder: { ratio: '16:9', brief: 'An office' } }, { contentKey: 'org/pic.png' }), id: 'filled' };
+    const out = exportLessonBlocks([pending, filled], []);
+    expect(out.map((b) => b.id)).toEqual(['filled']);
+  });
 });

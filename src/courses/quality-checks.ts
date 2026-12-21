@@ -1,5 +1,6 @@
 import { CourseTree, isQuizContent } from '../assignments/learner-course';
 import { hasAnswerKey } from '../assignments/grading';
+import { isUnfilledPlaceholder } from './block-content';
 // The checks behind the studio review, the publish dialog and the publish
 // route itself. A blocker stops publishing; a warning does not. Only things
 // that can be computed from the content are reported.
@@ -19,6 +20,13 @@ export function qualityChecks(course: CourseTree): QualityCheck[] {
   if (lessons.length === 0) {
     checks.push({ id: 'chk_empty', severity: 'blocker', message: 'The course has no lessons. Add at least one before publishing.', lessonId: null });
     return checks;
+  }
+
+  for (const lesson of lessons) {
+    const pending = lesson.blocks.filter(isUnfilledPlaceholder).length;
+    if (pending > 0) {
+      checks.push({ id: `chk_pictures_${lesson.id}`, severity: 'warning', message: `Lesson "${lesson.title}" has ${plural(pending, 'picture', 'pictures')} to add. Learners do not see them until you do.`, lessonId: lesson.id });
+    }
   }
 
   let quizQuestions = 0;

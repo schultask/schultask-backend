@@ -1,4 +1,5 @@
 import { sanitizeLessonHtml } from './sanitize-html';
+import { PLACEHOLDER_RATIOS } from '../courses/block-content';
 import { QUESTION_INSTRUCTIONS, QUESTION_SCHEMA, toQuestions, type DraftQuestion } from './questions';
 
 // What the model writes for one lesson. The shape follows how people learn, not how a page reads:
@@ -15,11 +16,12 @@ export type StructuredLesson = {
   takeaways: string[];
   terms: { front: string; back: string }[];
   practice?: DraftQuestion[];
+  images?: { position: number; ratio: string; brief: string; caption: string }[];
   explore?: { kind: 'accordion' | 'timeline' | 'none'; items: { title: string; body: string; date: string }[] };
   estimatedMinutes: number;
 };
 
-export type BlockDraft = { type: 'text' | 'interactive' | 'practice'; contentJson: Record<string, unknown> };
+export type BlockDraft = { type: 'text' | 'interactive' | 'practice' | 'image'; contentJson: Record<string, unknown> };
 
 // Models sometimes write Markdown even when told not to. Plain fields lose the marks, html fields turn **bold** into <strong>.
 export const unmark = (text: string) => text.replace(/\*\*([^*\n]+)\*\*/g, '$1').replace(/__([^_\n]+)__/g, '$1').replace(/^#{1,6}\s+/gm, '');
@@ -44,6 +46,15 @@ export const LESSON_SCHEMA = {
       type: 'array',
       items: { type: 'object', properties: { front: { type: 'string' }, back: { type: 'string' } }, required: ['front', 'back'], additionalProperties: false },
     },
+    images: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: { position: { type: 'integer' }, ratio: { type: 'string', enum: [...PLACEHOLDER_RATIOS] }, brief: { type: 'string' }, caption: { type: 'string' } },
+        required: ['position', 'ratio', 'brief', 'caption'],
+        additionalProperties: false,
+      },
+    },
     practice: { type: 'array', items: QUESTION_SCHEMA },
     explore: {
       type: 'object',
@@ -59,7 +70,7 @@ export const LESSON_SCHEMA = {
     },
     estimatedMinutes: { type: 'integer' },
   },
-  required: ['goal', 'scenario', 'chunks', 'example', 'selfCheck', 'takeaways', 'terms', 'practice', 'explore', 'estimatedMinutes'],
+  required: ['goal', 'scenario', 'chunks', 'example', 'selfCheck', 'takeaways', 'terms', 'images', 'practice', 'explore', 'estimatedMinutes'],
   additionalProperties: false,
 } as const;
 
@@ -71,6 +82,7 @@ export const LESSON_INSTRUCTIONS =
   'example: a worked example with a short title and a plain text walk through of 3 to 5 sentences. ' +
   'selfCheck: one question the learner answers from memory, and the short correct answer. ' +
   'takeaways: three short points to remember. ' +
+  'images: one to three picture ideas that help this lesson, because a lesson with only text is hard to follow. position 0 is a wide banner at the top of the lesson (ratio 16:9). Position 1 to 3 puts the picture after that numbered part (use 4:3, 3:2 or 1:1). brief is one plain sentence on what the picture shows, with no text inside the picture and no real people. caption is one short line the learner reads. The author adds the real pictures later. ' +
   'practice: exactly two questions that check what the three parts taught, not the scenario or the example. ' + QUESTION_INSTRUCTIONS + ' ' +
   'explore: something the learner opens and clicks through, so the lesson is not only reading. Use kind accordion (3 to 5 items, each a title and a short plain text body, date empty) for categories, types, roles or myth versus fact. Use kind timeline (3 to 6 items, date is a step number or a time, with a title and a short body) for a process or a sequence in time. Use none (empty items) only when neither fits. ' +
   'terms: 3 to 6 term and meaning pairs only when the lesson introduces new vocabulary, otherwise an empty list. ' +
@@ -91,7 +103,17 @@ export function lessonBlocks(lesson: StructuredLesson): BlockDraft[] {
   if (goal) blocks.push({ type: 'text', contentJson: { variant: 'callout', label: 'You will learn', body: goal } });
   const scenario = str(lesson.scenario, 700);
   if (scenario) blocks.push({ type: 'text', contentJson: { body: `<p>${escape(scenario)}</p>` } });
-  for (const { heading, body } of chunks) blocks.push({ type: 'text', contentJson: { heading, body: `<h3>${escape(heading)}</h3>${body}` } });
+  const pictures = (Array.isArray(lesson.images) ? lesson.images : []).slice(0, 3).flatMap((p) => {
+    const brief = str(p?.brief, 300);
+    const ratio = (PLACEHOLDER_RATIOS as readonly string[]).includes(String(p?.ratio)) ? String(p.ratio) : '16:9';
+    const position = Number.isInteger(p?.position) ? Math.min(Math.max(p.position, 0), chunks.length) : 0;
+    return brief ? [{ position, block: { type: 'image' as const, contentJson: { placeholder: { ratio, brief }, alt: brief, caption: str(p?.caption, 200), size: position === 0 ? 'full' : 'medium', align: 'center' } } }] : [];
+  });
+  const picturesAt = (position: number) => pictures.filter((p) => p.position === position).map((p) => p.block);
+  blocks.unshift(...picturesAt(0));
+  chunks.forEach(({ heading, body }, i) => {
+    blocks.push({ type: 'text', contentJson: { heading, body: `<h3>${escape(heading)}</h3>${body}` } }, ...picturesAt(i + 1));
+  });
 
   const practice = toQuestions(lesson.practice, 3);
   if (practice.length > 0) blocks.push({ type: 'practice', contentJson: { questions: practice } });

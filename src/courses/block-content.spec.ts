@@ -1,4 +1,4 @@
-import { blockContentProblem } from './block-content';
+import { blockContentProblem, isUnfilledPlaceholder } from './block-content';
 
 describe('blockContentProblem', () => {
   it('accepts empty and well formed interactive content', () => {
@@ -27,5 +27,16 @@ describe('blockContentProblem', () => {
   it('ignores types it has no rules for, and missing content', () => {
     expect(blockContentProblem('text', { body: '<p>x</p>' })).toBeNull();
     expect(blockContentProblem('interactive', undefined)).toBeNull();
+  });
+
+  it('checks a picture placeholder and knows when it is still unfilled', () => {
+    expect(blockContentProblem('image', { placeholder: { ratio: '16:9', brief: 'An office' } })).toBeNull();
+    expect(blockContentProblem('image', { placeholder: { ratio: '5:1', brief: 'x' } })).not.toBeNull();
+    expect(blockContentProblem('image', { placeholder: { ratio: '1:1' } })).not.toBeNull();
+    const json = { placeholder: { ratio: '1:1', brief: 'x' } };
+    expect(isUnfilledPlaceholder({ type: 'image', contentKey: null, contentJson: json })).toBe(true);
+    expect(isUnfilledPlaceholder({ type: 'image', contentKey: 'k', contentJson: json })).toBe(false);
+    expect(isUnfilledPlaceholder({ type: 'image', contentKey: null, contentJson: { alt: 'a' } })).toBe(false);
+    expect(isUnfilledPlaceholder({ type: 'text', contentKey: null, contentJson: json })).toBe(false);
   });
 });

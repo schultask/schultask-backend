@@ -288,6 +288,7 @@ export class LlmService {
           takeaways: ['One', 'Two', 'Three'],
           terms: [],
           practice: stubQuestions(2),
+          images: [{ position: 0, ratio: '16:9', brief: `A scene about ${lesson}.`, caption: lesson }],
           explore: { kind: 'accordion', items: [1, 2, 3].map((n) => ({ title: `Item ${n}`, body: `About ${lesson} ${n}.`, date: '' })) },
           estimatedMinutes: 4,
         };

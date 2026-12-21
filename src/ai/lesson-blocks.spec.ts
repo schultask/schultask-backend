@@ -86,4 +86,22 @@ describe('lessonBlocks', () => {
     expect(types.indexOf('practice')).toBeGreaterThan(blocks.findIndex((b) => b.contentJson.heading));
     expect(lessonBlocks(lesson()).some((b) => b.type === 'practice')).toBe(false);
   });
+
+  it('adds picture placeholders, the banner first and the others after their part', () => {
+    const blocks = lessonBlocks(
+      lesson({
+        images: [
+          { position: 2, ratio: '4:3', brief: 'A desk with a laptop', caption: 'A desk' },
+          { position: 0, ratio: '16:9', brief: 'An office', caption: 'Our office' },
+          { position: 1, ratio: 'wide', brief: '', caption: 'No brief, dropped' },
+        ],
+      }),
+    );
+    expect(blocks[0]).toMatchObject({ type: 'image', contentJson: { placeholder: { ratio: '16:9', brief: 'An office' }, caption: 'Our office', size: 'full' } });
+    const images = blocks.filter((b) => b.type === 'image');
+    expect(images).toHaveLength(2);
+    const second = blocks.findIndex((b) => b === images[1]);
+    expect(blocks[second - 1].contentJson.heading).toBeDefined();
+    expect((images[1].contentJson.placeholder as { ratio: string }).ratio).toBe('4:3');
+  });
 });
