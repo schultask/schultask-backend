@@ -119,6 +119,37 @@ export class AiController {
     }
   }
 
+  // Writes one lesson the draft job could not write (it stays empty and marked "needs attention").
+  // Like suggest, it returns a proposal and writes nothing. It uses the course brief; the audience,
+  // tone and attached documents of the first run are not kept, so they fall back to neutral values.
+  @Post('lessons/:id/write')
+  @CheckAbility('update', 'Course')
+  async write(@Req() req: AbilityRequest, @CurrentUser() user: CurrentUserPayload, @Param('id') id: string) {
+    await this.assertDraftingEnabled(user.orgId);
+    const lesson = await this.prisma.lesson.findFirst({
+      where: { id, module: { course: { orgId: user.orgId } } },
+      include: {
+        module: { select: { title: true, course: { select: { id: true, title: true, description: true, languages: true, modules: { select: { lessons: { select: { title: true } } } } } } } },
+        blocks: { where: { type: 'text' }, orderBy: { sortOrder: 'asc' }, take: 1 },
+      },
+    });
+    if (!lesson) throw new NotFoundException('Lesson not found');
+    const course = lesson.module.course;
+    await this.courses.findCourseOrThrow(req.ability, course.id, 'update');
+    const block = lesson.blocks[0];
+    if (!block) throw new BadRequestException('This lesson has no text block to write into');
+    if ((block.contentJson as { body?: string } | null)?.body?.trim()) throw new BadRequestException('This lesson already has text. Use the edit actions instead.');
+    await this.usage.consume(user.orgId, 'suggest');
+    const language = course.languages[0] === 'en' ? 'en' : 'de';
+    const titles = course.modules.flatMap((m) => m.lessons.map((l) => l.title));
+    try {
+      const written = await this.llm.writeLesson({ brief: course.description ?? course.title, audience: 'employees', language, tone: 'neutral', sourceText: '' }, course.title, lesson.module.title, lesson.title, titles);
+      return { action: 'write', proposedBodyHtml: written.bodyHtml, estimatedMinutes: written.estimatedMinutes };
+    } catch {
+      throw apiError(502, 'ai_unavailable', 'The AI service did not answer. Try again.');
+    }
+  }
+
   // This month's AI requests against the company's limit (FA1.2.9).
   @Get('usage')
   @CheckAbility('read', 'Company')
