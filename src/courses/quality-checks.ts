@@ -80,13 +80,15 @@ export function qualityChecks(course: CourseTree): QualityCheck[] {
 
 // Lesson design, from what a learner meets. Warnings only, since a lesson can be right without them.
 const MAX_TEXT_RUN_WORDS = 120;
-type LessonBlocks = CourseTree['modules'][number]['lessons'][number];
+// Only what the checks read, so a lesson the AI has just written can be checked before it is saved.
+export type DesignLesson = { id: string; title: string; blocks: { type: string; contentJson: unknown; sortOrder: number; contentKey: string | null }[] };
+type LessonBlocks = DesignLesson;
 
 const variantOf = (json: unknown) => (json as { variant?: unknown } | null)?.variant;
 const isPlainText = (b: LessonBlocks['blocks'][number]) => b.type === 'text' && (variantOf(b.contentJson) === undefined || variantOf(b.contentJson) === 'paragraph');
 const wordCount = (text: string) => text.split(/\s+/).filter(Boolean).length;
 
-function lessonDesignChecks(lesson: LessonBlocks): QualityCheck[] {
+export function lessonDesignChecks(lesson: LessonBlocks): QualityCheck[] {
   const blocks = [...lesson.blocks].sort((a, b) => a.sortOrder - b.sortOrder);
   if (!blocks.some((b) => b.type === 'text')) return [];
   const out: QualityCheck[] = [];

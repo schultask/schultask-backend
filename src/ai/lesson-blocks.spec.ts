@@ -1,4 +1,5 @@
-import { lessonAsHtml, lessonBlocks, lessonText, sentenceCase, type StructuredLesson } from './lesson-blocks';
+import { draftLesson, draftProblems, lessonAsHtml, lessonBlocks, lessonText, sentenceCase, type StructuredLesson } from './lesson-blocks';
+import { stubQuestions } from './questions';
 
 const lesson = (patch: Partial<StructuredLesson> = {}): StructuredLesson => ({
   goal: 'Spot a high-risk system.',
@@ -125,5 +126,63 @@ describe('lessonBlocks', () => {
     expect(sentenceCase('ACTIVE LISTENING IS KEY.')).toBe('Active listening is key.');
     expect(sentenceCase('beware of public wi-fi.')).toBe('Beware of public wi-fi.');
     expect(sentenceCase('Keep Wi-Fi OFF.')).toBe('Keep Wi-Fi OFF.');
+  });
+});
+
+const words = (n: number) => `<p>${Array(n).fill('word').join(' ')}</p>`;
+const good = (patch: Partial<StructuredLesson> = {}): StructuredLesson =>
+  lesson({
+    statement: 'Check how a system is used.',
+    chunks: [1, 2, 3].map((n) => ({ heading: `Part ${n}`, bodyHtml: words(70) })),
+    practice: stubQuestions(2),
+    ...patch,
+  });
+
+describe('draftProblems', () => {
+  const problems = (l: StructuredLesson) => draftProblems('Lesson', l, lessonBlocks(l));
+
+  it('finds nothing wrong with a lesson that follows the prompt', () => {
+    expect(problems(good())).toEqual([]);
+  });
+
+  it('names each rule the lesson broke, so the model can fix it', () => {
+    const found = problems(good({ goal: '', statement: '', practice: [], chunks: [{ heading: 'One', bodyHtml: words(10) }] }));
+    expect(found).toEqual(expect.arrayContaining([expect.stringContaining('three chunks'), expect.stringContaining('"One" has 10 words'), expect.stringContaining('statement'), expect.stringContaining('two practice questions'), expect.stringContaining('goal box')]));
+  });
+});
+
+describe('draftLesson', () => {
+  it('keeps the first draft when it has no problems and asks only once', async () => {
+    const write = jest.fn().mockResolvedValue(good());
+    const out = await draftLesson('Lesson', write);
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(out.blocks.length).toBeGreaterThan(0);
+  });
+
+  it('asks again with the problems named and keeps the better draft', async () => {
+    const write = jest.fn().mockResolvedValueOnce(good({ statement: '' })).mockResolvedValueOnce(good());
+    const out = await draftLesson('Lesson', write);
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(write.mock.calls[1][0]).toEqual([expect.stringContaining('statement')]);
+    expect(out.lesson.statement).toBeTruthy();
+  });
+
+  it('keeps the first draft when the second is worse', async () => {
+    const write = jest.fn().mockResolvedValueOnce(good({ statement: '' })).mockResolvedValueOnce(good({ statement: '', practice: [] }));
+    const out = await draftLesson('Lesson', write);
+    expect(out.blocks.some((b) => b.type === 'practice')).toBe(true);
+  });
+
+  it('retries a lesson with no usable parts, and throws when the retry has none either', async () => {
+    const empty = good({ chunks: [] });
+    await expect(draftLesson('Lesson', jest.fn().mockResolvedValue(empty))).rejects.toThrow('empty lesson');
+    const write = jest.fn().mockResolvedValueOnce(empty).mockResolvedValueOnce(good());
+    expect((await draftLesson('Lesson', write)).blocks.length).toBeGreaterThan(0);
+  });
+
+  it('does not retry when the model call itself fails', async () => {
+    const write = jest.fn().mockRejectedValue(new Error('network'));
+    await expect(draftLesson('Lesson', write)).rejects.toThrow('network');
+    expect(write).toHaveBeenCalledTimes(1);
   });
 });

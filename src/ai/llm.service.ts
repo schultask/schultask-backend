@@ -4,7 +4,7 @@ import OpenAI from 'openai';
 import { ChatOpenAI } from '@langchain/openai';
 import { GenerateOutlineSectionDto } from './dto/generate-outline.dto';
 import { sanitizeLessonHtml } from './sanitize-html';
-import { LESSON_INSTRUCTIONS, LESSON_SCHEMA, lessonBlocks, lessonText, type BlockDraft, type StructuredLesson } from './lesson-blocks';
+import { LESSON_INSTRUCTIONS, LESSON_SCHEMA, draftLesson, lessonBlocks, lessonText, type BlockDraft, type StructuredLesson } from './lesson-blocks';
 
 export type GeneratedLesson = { title: string; blocks: BlockDraft[]; estimatedMinutes: number };
 export type GeneratedModule = { title: string; lessons: GeneratedLesson[] };
@@ -271,11 +271,11 @@ export class LlmService {
   }
 
   async writeLesson(ctx: DraftContext, course: string, module: string, lesson: string, allTitles: string[], signal?: AbortSignal, request?: string): Promise<DraftedLesson> {
-    const written = await this.completeJson<StructuredLesson>(
+    const { lesson: written, blocks } = await draftLesson(lesson, (fixes) => this.completeJson<StructuredLesson>(
       'lesson',
       LESSON_SCHEMA,
       `You write one lesson of a corporate training course for adults who read it in a few minutes. ${LESSON_INSTRUCTIONS} Write in ${LANGUAGE_NAME[ctx.language]}.`,
-      `${this.briefPrompt(ctx)}\n\nCourse: ${course}\nModule: ${module}\nWrite the lesson: ${lesson}\nOther lessons of the course (do not repeat them): ${allTitles.join('; ')}${request ? `\nThe author asks for this change. Follow it: ${request}` : ''}`,
+      `${this.briefPrompt(ctx)}\n\nCourse: ${course}\nModule: ${module}\nWrite the lesson: ${lesson}\nOther lessons of the course (do not repeat them): ${allTitles.join('; ')}${request ? `\nThe author asks for this change. Follow it: ${request}` : ''}${fixes.length > 0 ? `\n\nYour first draft broke these rules. Write the whole lesson again and fix every one:\n- ${fixes.join('\n- ')}` : ''}`,
       signal,
       () => {
         if (lesson.includes('FAIL')) throw new Error('stub lesson failure');
@@ -296,8 +296,7 @@ export class LlmService {
           estimatedMinutes: 4,
         };
       },
-    );
-    const blocks = lessonBlocks(written);
+    ));
     return { blocks, text: lessonText(blocks), estimatedMinutes: Math.min(Math.max(Math.round(written.estimatedMinutes) || 4, 1), 30) };
   }
 

@@ -1,5 +1,6 @@
 import { sanitizeLessonHtml } from './sanitize-html';
 import { PLACEHOLDER_RATIOS } from '../courses/block-content';
+import { lessonDesignChecks } from '../courses/quality-checks';
 import { QUESTION_INSTRUCTIONS, QUESTION_SCHEMA, toQuestions, type DraftQuestion } from './questions';
 
 // What the model writes for one lesson. The shape follows how people learn, not how a page reads:
@@ -8,6 +9,8 @@ import { QUESTION_INSTRUCTIONS, QUESTION_SCHEMA, toQuestions, type DraftQuestion
 // Mayer's segmenting and signaling). Each part becomes its own block, so the player can show every
 // part in its own style and the "On this page" list can jump between them.
 export type StructuredLesson = {
+  // The blueprint. The model writes it first and the parts below follow it. It is never shown or saved.
+  plan?: { ideas: string[]; activity: string };
   goal: string;
   scenario: string;
   statement?: string;
@@ -36,6 +39,7 @@ export const escape = (text: string) => text.replace(/&/g, '&amp;').replace(/</g
 export const LESSON_SCHEMA = {
   type: 'object',
   properties: {
+    plan: { type: 'object', properties: { ideas: { type: 'array', items: { type: 'string' } }, activity: { type: 'string' } }, required: ['ideas', 'activity'], additionalProperties: false },
     goal: { type: 'string' },
     scenario: { type: 'string' },
     statement: { type: 'string' },
@@ -76,12 +80,13 @@ export const LESSON_SCHEMA = {
     },
     estimatedMinutes: { type: 'integer' },
   },
-  required: ['goal', 'scenario', 'statement', 'practiceStory', 'steps', 'chunks', 'example', 'selfCheck', 'takeaways', 'terms', 'images', 'practice', 'explore', 'estimatedMinutes'],
+  required: ['plan', 'goal', 'scenario', 'statement', 'practiceStory', 'steps', 'chunks', 'example', 'selfCheck', 'takeaways', 'terms', 'images', 'practice', 'explore', 'estimatedMinutes'],
   additionalProperties: false,
 } as const;
 
 export const LESSON_INSTRUCTIONS =
-  'Write the lesson in this order. ' +
+  'Plan before you write. plan.ideas: the three things the learner must be able to say afterwards, one short sentence each. plan.activity: what the learner does to practise them, in one sentence. ' +
+  'Then write the lesson in this order, and let it follow the plan: each of the three chunks teaches one idea of the plan in that order, and the practice questions test those ideas. ' +
   'goal: one sentence that starts with what the learner can do afterwards. ' +
   'scenario: two or three plain sentences with a realistic workplace situation that shows why this matters (no HTML). ' +
   'statement: the one idea to remember from this lesson, as one short sentence of at most 20 words. It is shown in large type, so write it in normal sentence case, never in capitals. ' +
@@ -195,4 +200,44 @@ export function lessonAsHtml(blocks: BlockDraft[]): string {
       return [json.body ?? ''];
     })
     .join('');
+}
+
+// What is wrong with a lesson the model just wrote, in words the model can act on. It checks the parts the prompt
+// asks for, and reuses the lesson design checks the author sees (goal box, something to do), so one rule serves both.
+const WORDS_PER_CHUNK = { min: 30, max: 150 };
+
+export function draftProblems(title: string, lesson: StructuredLesson, blocks: BlockDraft[]): string[] {
+  const out: string[] = [];
+  const chunks = (Array.isArray(lesson.chunks) ? lesson.chunks : []).filter((c) => str(c?.heading, 120) && typeof c?.bodyHtml === 'string');
+  if (chunks.length < 3) out.push(`Write three chunks. You wrote ${chunks.length}.`);
+  chunks.forEach((c) => {
+    const n = plain(c.bodyHtml).split(/\s+/).filter(Boolean).length;
+    if (n < WORDS_PER_CHUNK.min || n > WORDS_PER_CHUNK.max) out.push(`The chunk "${str(c.heading, 60)}" has ${n} words. Write 50 to 90.`);
+  });
+  if (!str(lesson.statement, 200)) out.push('Write the statement, the one idea to remember.');
+  const questions = blocks.filter((b) => b.type === 'practice').flatMap((b) => (b.contentJson.questions as unknown[]) ?? []);
+  if (questions.length < 2) out.push(`Write two practice questions. ${questions.length} were usable.`);
+  const design = lessonDesignChecks({ id: 'draft', title, blocks: blocks.map((b, i) => ({ ...b, sortOrder: i, contentKey: null })) });
+  design.filter((c) => /^chk_(goal|active)_/.test(c.id)).forEach((c) => out.push(c.message.replace(`Lesson "${title}" `, 'The lesson ')));
+  return out;
+}
+
+// Writes a lesson and, when it breaks its own rules, asks once more with the problems named. The better of the
+// two drafts is kept, so a retry can never leave the author worse off. A failed call is not retried here.
+export async function draftLesson(title: string, write: (fixes: string[]) => Promise<StructuredLesson>): Promise<{ lesson: StructuredLesson; blocks: BlockDraft[] }> {
+  const attempt = async (fixes: string[]) => {
+    const lesson = await write(fixes);
+    try {
+      const blocks = lessonBlocks(lesson);
+      return { lesson, blocks, problems: draftProblems(title, lesson, blocks), error: null as Error | null };
+    } catch (error) {
+      return { lesson, blocks: [] as BlockDraft[], problems: ['The lesson had no usable parts. Write all of them.'], error: error as Error };
+    }
+  };
+  const first = await attempt([]);
+  if (first.problems.length === 0) return first;
+  const second = await attempt(first.problems);
+  const best = second.error ? first : first.error || second.problems.length <= first.problems.length ? second : first;
+  if (best.error) throw best.error;
+  return best;
 }
