@@ -2,7 +2,7 @@ import { HttpException } from '@nestjs/common';
 import { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import { AIMessage, BaseMessage } from '@langchain/core/messages';
 import type { ChatResult } from '@langchain/core/outputs';
-import { ChatAgentService } from './chat-agent.service';
+import { ChatAgentService, type ChatEvent } from './chat-agent.service';
 import type { OpenSerpClient } from './openserp.client';
 import type { LlmService } from '../llm.service';
 import type { AiUsageService } from '../ai-usage.service';
@@ -52,12 +52,27 @@ function setup(steps: Step[], overrides: Setup = {}) {
 
 const USER = { orgId: 'org1', userId: 'user1' };
 const ask = [{ role: 'user' as const, content: 'What does the AI Act require?' }];
+// Runs one turn and gathers what it streamed.
+async function run(service: ChatAgentService, useTools = true) {
+  const events: ChatEvent[] = [];
+  await service.reply(USER, ask, useTools, (event) => events.push(event), new AbortController().signal);
+  const done = events.find((e) => e.type === 'done');
+  if (done?.type !== 'done') throw new Error('no done event');
+  return {
+    events,
+    reply: done.reply,
+    sources: done.sources,
+    steps: events.flatMap((e) => (e.type === 'step' ? [e.step] : [])),
+    streamed: events.flatMap((e) => (e.type === 'delta' ? [e.text] : [])).join(''),
+  };
+}
+
 const searchCall = (query: string) => ({ calls: [{ name: 'web_search', args: { query } }] });
 
 describe('ChatAgentService', () => {
   it('searches, answers, keeps real links and removes invented ones', async () => {
     const { service, search, consume, record } = setup([searchCall('AI Act training'), { text: 'See https://example.org/guide and https://evil.test/x for details.' }]);
-    const result = await service.reply(USER, ask);
+    const result = await run(service);
     expect(search).toHaveBeenCalledWith('AI Act training', expect.objectContaining({ injection: true }));
     expect(consume).toHaveBeenCalledWith('org1', 'search');
     expect(result.reply).toContain('https://example.org/guide');
@@ -70,7 +85,7 @@ describe('ChatAgentService', () => {
 
   it('does not send personal data to the search service, and logs who tried', async () => {
     const { service, search, record } = setup([searchCall('news about max@firma.de'), { text: 'Done.' }]);
-    const result = await service.reply(USER, ask);
+    const result = await run(service);
     expect(search).not.toHaveBeenCalled();
     expect(result.reply).toBe('Done.');
     expect(record).toHaveBeenCalledWith('org1', 'user1', 'web_search', 'email', 'news about [email]');
@@ -79,59 +94,77 @@ describe('ChatAgentService', () => {
 
   it('refuses a word the company blocked', async () => {
     const { service, search, record } = setup([searchCall('Project Falcon news'), { text: 'Ok.' }], { guardrails: { blockedTerms: ['project falcon'] } });
-    await service.reply(USER, ask);
+    await run(service);
     expect(search).not.toHaveBeenCalled();
     expect(record).toHaveBeenCalledWith('org1', 'user1', 'web_search', 'blocked_term', '(blocked word)');
   });
 
   it('applies the company search limit', async () => {
     const { service, search } = setup([searchCall('one two three'), searchCall('four five six'), { text: 'Enough.' }], { guardrails: { maxSearches: 1 } });
-    await service.reply(USER, ask);
+    await run(service);
     expect(search).toHaveBeenCalledTimes(1);
   });
 
   it('gives no page reading tool when the company set page reads to zero', async () => {
     const { service, readPage } = setup([searchCall('AI Act'), { calls: [{ name: 'read_web_page', args: { url: HIT.url } }] }, { text: 'Ok.' }], { guardrails: { maxPageReads: 0 } });
-    await service.reply(USER, ask).catch(() => undefined);
+    await run(service).catch(() => undefined);
     expect(readPage).not.toHaveBeenCalled();
   });
 
   it('writes what the search client dropped to the log', async () => {
     const search = jest.fn().mockResolvedValue({ hits: [HIT], dropped: [{ rule: 'injection_in_result', detail: 'bad.test' }] });
     const { service, record } = setup([searchCall('AI Act'), { text: 'Ok.' }], { search });
-    await service.reply(USER, ask);
+    await run(service);
     expect(record).toHaveBeenCalledWith('org1', 'user1', 'web_search', 'injection_in_result', 'bad.test');
   });
 
   it('logs a quota stop as usage_limit', async () => {
     const { service, record } = setup([searchCall('AI Act'), { text: 'Ok.' }], { consume: jest.fn().mockRejectedValue(new HttpException('limit', 429)) });
-    await service.reply(USER, ask);
+    await run(service);
     expect(record).toHaveBeenCalledWith('org1', 'user1', 'web_search', 'usage_limit', '');
   });
 
   it('refuses to read a page that no search returned', async () => {
     const { service, readPage, record } = setup([{ calls: [{ name: 'read_web_page', args: { url: 'https://example.org/secret' } }] }, { text: 'Ok.' }]);
-    await service.reply(USER, ask);
+    await run(service);
     expect(readPage).not.toHaveBeenCalled();
     expect(record).toHaveBeenCalledWith('org1', 'user1', 'read_web_page', 'page_not_from_search', 'example.org');
   });
 
   it('reads a page that a search returned', async () => {
     const { service, readPage } = setup([searchCall('AI Act'), { calls: [{ name: 'read_web_page', args: { url: HIT.url } }] }, { text: 'Read it.' }]);
-    await service.reply(USER, ask);
+    await run(service);
     expect(readPage).toHaveBeenCalledWith(HIT.url, expect.objectContaining({ injection: true }));
   });
 
   it('stops a runaway agent at the search limit', async () => {
     const { service, search } = setup([searchCall('one two three'), searchCall('four five six'), searchCall('seven eight nine'), searchCall('ten eleven twelve'), searchCall('more words here'), { text: 'Enough.' }]);
-    await service.reply(USER, ask);
+    await run(service);
     expect(search).toHaveBeenCalledTimes(3);
   });
 
   it('keeps chatting when the search service is down', async () => {
     const { service } = setup([searchCall('AI Act'), { text: 'Search is down, so I answer from what I know.' }], { search: jest.fn().mockRejectedValue(new Error('down')) });
-    const result = await service.reply(USER, ask);
+    const result = await run(service);
     expect(result.reply).toContain('Search is down');
     expect(result.sources).toEqual([]);
+  });
+
+  it('streams the answer as it is written, and the tool step comes before it', async () => {
+    const { service } = setup([searchCall('AI Act training'), { text: 'Article 4 asks for AI literacy.' }]);
+    const result = await run(service);
+    expect(result.streamed).toBe('Article 4 asks for AI literacy.');
+    const kinds = result.events.map((e) => e.type);
+    expect(kinds.indexOf('step')).toBeLessThan(kinds.indexOf('delta'));
+    expect(kinds.at(-1)).toBe('done');
+  });
+
+  it('answers straight from the model when no tool is on, with no steps', async () => {
+    const { service, search } = setup([{ text: 'Who are the learners?' }]);
+    const result = await run(service, false);
+    expect(result.reply).toBe('Who are the learners?');
+    expect(result.streamed).toBe('Who are the learners?');
+    expect(result.steps).toEqual([]);
+    expect(search).not.toHaveBeenCalled();
   });
 });

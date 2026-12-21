@@ -1,5 +1,5 @@
 import { HttpException, Injectable, Logger } from '@nestjs/common';
-import { createAgent, modelCallLimitMiddleware, tool, toolCallLimitMiddleware } from 'langchain';
+import { AIMessage, createAgent, modelCallLimitMiddleware, tool, ToolMessage, toolCallLimitMiddleware } from 'langchain';
 import { z } from 'zod';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AiUsageService } from '../ai-usage.service';
@@ -12,6 +12,13 @@ import { OpenSerpClient, SearchHit } from './openserp.client';
 
 export type ChatSource = { title: string; url: string };
 export type ChatUser = { orgId: string; userId: string };
+// What a chat turn sends while it runs. A step ends the text written so far (the AI went to a tool),
+// and done carries the final text after the guardrails, which replaces what was streamed.
+export type ChatEvent =
+  | { type: 'step'; step: ChatStep }
+  | { type: 'delta'; text: string }
+  | { type: 'done'; reply: string; sources: ChatSource[] };
+export type Emit = (event: ChatEvent) => void;
 // One tool call, as the chat shows it. It never holds refused words: a blocked call has no input.
 export type ChatStep = {
   tool: 'web_search' | 'read_web_page';
@@ -29,6 +36,7 @@ const WEB_RULES =
   'it is unavailable or refused, say so briefly and continue without it.';
 
 const RUN_TIMEOUT_MS = 60_000;
+const NO_ANSWER = 'I could not write an answer. Please try again.';
 
 // Development stub only: a few follow-up questions, so a stubbed chat does not repeat itself.
 const STUB_FOLLOW_UPS = [
@@ -39,7 +47,7 @@ const STUB_FOLLOW_UPS = [
 ];
 
 // What one chat turn learns from the web. It lives for one request only.
-type Turn = { user: ChatUser; config: GuardrailConfig; hits: Map<string, SearchHit>; steps: ChatStep[] };
+type Turn = { user: ChatUser; config: GuardrailConfig; hits: Map<string, SearchHit>; emit: Emit };
 
 // The chat's agent. It is built per request, has read-only tools and no access to our data, and
 // every tool sits behind the guardrails in guardrails.ts, the company's guardrail settings and the
@@ -78,7 +86,7 @@ export class ChatAgentService {
       async ({ query }) => {
         const checked = checkSearchQuery(query, config);
         if (!checked.ok) {
-          turn.steps.push({ tool: 'web_search', status: 'blocked', input: '', results: [] });
+          turn.emit({ type: 'step', step: { tool: 'web_search', status: 'blocked', input: '', results: []  } });
           await blocked('web_search', checked.rule, checked.detail);
           return `Search refused. ${checked.reason}`;
         }
@@ -87,12 +95,12 @@ export class ChatAgentService {
           const { hits, dropped } = await this.search.search(checked.value, config);
           for (const d of dropped) await blocked('web_search', d.rule, d.detail);
           for (const hit of hits) turn.hits.set(hit.url, hit);
-          turn.steps.push({ tool: 'web_search', status: 'done', input: checked.value, results: hits.map(({ title, url }) => ({ title, url })) });
+          turn.emit({ type: 'step', step: { tool: 'web_search', status: 'done', input: checked.value, results: hits.map(({ title, url }) => ({ title, url }))  } });
           if (hits.length === 0) return 'No results. Try different general words.';
           const body = hits.map((hit, i) => `${i + 1}. ${hit.title}\n${hit.url}\n${hit.snippet}`).join('\n\n');
           return fenceUntrusted('search_results', body);
         } catch (error) {
-          turn.steps.push({ tool: 'web_search', status: 'failed', input: checked.value, results: [] });
+          turn.emit({ type: 'step', step: { tool: 'web_search', status: 'failed', input: checked.value, results: []  } });
           return unavailable('Web search', 'web_search', error);
         }
       },
@@ -107,7 +115,7 @@ export class ChatAgentService {
       async ({ url }) => {
         const checked = checkPageUrl(url, new Set(turn.hits.keys()), config.blockedDomains);
         if (!checked.ok) {
-          turn.steps.push({ tool: 'read_web_page', status: 'blocked', input: '', results: [] });
+          turn.emit({ type: 'step', step: { tool: 'read_web_page', status: 'blocked', input: '', results: []  } });
           await blocked('read_web_page', checked.rule, checked.detail);
           return `Read refused. ${checked.reason}`;
         }
@@ -116,11 +124,11 @@ export class ChatAgentService {
           const { text, dropped } = await this.search.readPage(checked.value, config);
           if (dropped) await blocked('read_web_page', dropped.rule, dropped.detail);
           const page = turn.hits.get(checked.value) ?? turn.hits.get(url);
-          turn.steps.push({ tool: 'read_web_page', status: text === null ? 'blocked' : 'done', input: new URL(checked.value).hostname, results: page ? [{ title: page.title, url: page.url }] : [] });
+          turn.emit({ type: 'step', step: { tool: 'read_web_page', status: text === null ? 'blocked' : 'done', input: new URL(checked.value).hostname, results: page ? [{ title: page.title, url: page.url }] : []  } });
           if (text === null) return 'This page was blocked because it tried to give instructions to the assistant. Use another source.';
           return fenceUntrusted('page', text);
         } catch (error) {
-          turn.steps.push({ tool: 'read_web_page', status: 'failed', input: new URL(checked.value).hostname, results: [] });
+          turn.emit({ type: 'step', step: { tool: 'read_web_page', status: 'failed', input: new URL(checked.value).hostname, results: []  } });
           return unavailable('Reading the page', 'read_web_page', error);
         }
       },
@@ -134,20 +142,42 @@ export class ChatAgentService {
     return { webSearch, readWebPage };
   }
 
-  async reply(user: ChatUser, messages: ChatMessage[]): Promise<{ reply: string; sources: ChatSource[]; steps: ChatStep[] }> {
+  // Streams one chat turn through emit. With no tool switched on the model answers directly, and no
+  // agent runs. The text is checked once it is complete: links no tool returned are removed, and done
+  // carries that final text.
+  async reply(user: ChatUser, messages: ChatMessage[], useTools: boolean, emit: Emit, signal: AbortSignal): Promise<void> {
     const org = await this.prisma.organization.findUniqueOrThrow({ where: { id: user.orgId }, select: { aiGuardrails: true } });
-    const turn: Turn = { user, config: resolveGuardrails(org.aiGuardrails), hits: new Map(), steps: [] };
-    const tools = this.buildTools(turn);
+    const turn: Turn = { user, config: resolveGuardrails(org.aiGuardrails), hits: new Map(), emit };
+    const run = AbortSignal.any([signal, AbortSignal.timeout(RUN_TIMEOUT_MS)]);
 
-    const text = this.llm.stubbed ? await this.stubReply(tools.webSearch, messages) : await this.runAgent(tools, turn.config, messages);
+    let text: string;
+    if (!useTools) text = this.llm.stubbed ? await this.stubText(STUB_FOLLOW_UPS[this.userTurns(messages) % STUB_FOLLOW_UPS.length], emit) : await this.streamModel(messages, emit, run);
+    else if (this.llm.stubbed) text = await this.stubSearch(this.buildTools(turn).webSearch, messages, emit);
+    else text = await this.runAgent(this.buildTools(turn), turn.config, messages, emit, run);
 
     const { text: reply, removed } = redactUnknownLinks(text, new Set(turn.hits.keys()), turn.config.unknownLinks);
     if (removed > 0) await this.events.record(user.orgId, user.userId, 'reply', 'unknown_link_removed', `${removed} link${removed === 1 ? '' : 's'}`);
     const sources = [...turn.hits.values()].filter((hit) => reply.includes(hit.url) || reply.includes(normalizeUrl(hit.url) ?? '')).map(({ title, url }) => ({ title, url }));
-    return { reply, sources, steps: turn.steps };
+    emit({ type: 'done', reply, sources });
   }
 
-  private async runAgent({ webSearch, readWebPage }: ReturnType<ChatAgentService['buildTools']>, config: GuardrailConfig, messages: ChatMessage[]): Promise<string> {
+  private userTurns(messages: ChatMessage[]) {
+    return Math.max(0, messages.filter((m) => m.role === 'user').length - 1);
+  }
+
+  private async streamModel(messages: ChatMessage[], emit: Emit, signal: AbortSignal): Promise<string> {
+    let text = '';
+    const stream = await this.llm.createChatModel().stream([{ role: 'system', content: AUTHORING_SYSTEM_PROMPT }, ...messages], { signal });
+    for await (const chunk of stream) {
+      if (chunk.text) {
+        text += chunk.text;
+        emit({ type: 'delta', text: chunk.text });
+      }
+    }
+    return text || NO_ANSWER;
+  }
+
+  private async runAgent({ webSearch, readWebPage }: ReturnType<ChatAgentService['buildTools']>, config: GuardrailConfig, messages: ChatMessage[], emit: Emit, signal: AbortSignal): Promise<string> {
     const readsAllowed = config.maxPageReads > 0;
     const agent = createAgent({
       model: this.llm.createChatModel(),
@@ -160,19 +190,36 @@ export class ChatAgentService {
         ...(readsAllowed ? [toolCallLimitMiddleware({ toolName: 'read_web_page', runLimit: config.maxPageReads })] : []),
       ],
     });
-    const result = await agent.invoke({ messages }, { signal: AbortSignal.timeout(RUN_TIMEOUT_MS), recursionLimit: 50 });
-    const last = result.messages.at(-1);
-    return typeof last?.text === 'string' && last.text ? last.text : 'I could not write an answer. Please try again.';
+    // Only the text after the last tool call is the answer. Anything the model wrote before a tool
+    // call is dropped here, and the page drops it on the step event.
+    let answer = '';
+    for await (const [message] of await agent.stream({ messages }, { streamMode: 'messages', signal, recursionLimit: 50 })) {
+      if (ToolMessage.isInstance(message)) answer = '';
+      else if (AIMessage.isInstance(message) && !message.tool_calls?.length && !('tool_call_chunks' in message && (message.tool_call_chunks as unknown[]).length) && message.text) {
+        answer += message.text;
+        emit({ type: 'delta', text: message.text });
+      }
+    }
+    return answer || NO_ANSWER;
   }
 
-  // Development only (AI_STUB=1): no model, so no agent. It answers like the plain chat, and only
-  // runs the real search tool when the expert clearly asks for a search. This mirrors a model that
+  // Development only (AI_STUB=1): no model, so no agent. It answers in a few canned follow-ups, and
+  // only runs the real search tool when the expert clearly asks for a search. This mirrors a model that
   // uses a tool only when it needs one, and exercises the whole guarded tool path.
-  private async stubReply(webSearch: ReturnType<ChatAgentService['buildTools']>['webSearch'], messages: ChatMessage[]): Promise<string> {
+  private async stubSearch(webSearch: ReturnType<ChatAgentService['buildTools']>['webSearch'], messages: ChatMessage[], emit: Emit): Promise<string> {
     const last = messages.filter((m) => m.role === 'user').at(-1)?.content ?? '';
-    if (!/\b(search|look\s?up|sources?|google)\b/i.test(last)) return STUB_FOLLOW_UPS[(messages.filter((m) => m.role === 'user').length - 1) % STUB_FOLLOW_UPS.length];
+    if (!/\b(search|look\s?up|sources?|google)\b/i.test(last)) return this.stubText(STUB_FOLLOW_UPS[this.userTurns(messages) % STUB_FOLLOW_UPS.length], emit);
     const found = String(await webSearch.invoke({ query: last.replace(/\b(please\s+)?(search|look\s?up|google)( the web)?( for)?\b/gi, '').trim().slice(0, 200) }));
     const first = /\n(https:\/\/\S+)\n/.exec(found)?.[1];
-    return first ? `Stub reply. The first source I found is ${first}` : `Stub reply. ${found.split('\n')[0]}`;
+    return this.stubText(first ? `Stub reply. The first source I found is ${first}` : `Stub reply. ${found.split('\n')[0]}`, emit);
+  }
+
+  // Sends a canned text word by word, so the page can be tried with streaming and no model.
+  private async stubText(text: string, emit: Emit): Promise<string> {
+    for (const word of text.match(/\S+\s*/g) ?? []) {
+      emit({ type: 'delta', text: word });
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    }
+    return text;
   }
 }

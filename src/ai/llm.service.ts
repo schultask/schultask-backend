@@ -39,7 +39,9 @@ export const AUTHORING_SYSTEM_PROMPT =
   "expert is describing a course they want built — ask short, focused questions about the learners' " +
   'audience, the goals, and the key topics/documents they want covered, one or two at a time, not a ' +
   'long list at once. Once you have enough to draft a solid outline (usually after 3-5 exchanges), ' +
-  'say so plainly and tell them they can click "Generate course" — do not keep asking indefinitely.';
+  'say so plainly and tell them they can click "Generate course" — do not keep asking indefinitely. ' +
+  'Write plain text only. The chat does not show Markdown, so no asterisks, no headings and no [text](link) links. ' +
+  'Write a web address in full on its own.';
 
 const OUTLINE_SCHEMA = {
   type: 'object',
@@ -188,16 +190,6 @@ export class LlmService {
     }
 
     return outline as GeneratedOutline;
-  }
-
-  // Plain multi-turn completion, no JSON-schema constraint — this is the
-  // conversational AI Authoring interview, not outline generation. The
-  // caller (AiController.chat) is stateless: the full transcript comes in
-  // every call, so this method never sees or needs prior turns beyond what
-  // it's handed.
-  async chat(messages: ChatMessage[]): Promise<string> {
-    if (this.stubbed) return 'Thanks. Who are the learners, and what should they be able to do after the course?';
-    return this.request([{ role: 'system', content: AUTHORING_SYSTEM_PROMPT }, ...messages]);
   }
 
   // ── Course Studio drafting ──────────────────────────────────────────────

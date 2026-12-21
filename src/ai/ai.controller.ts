@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, ForbiddenException, Get, HttpCode, NotFoundException, Param, Post, Req, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
+import { BadRequestException, Body, Controller, ForbiddenException, Get, HttpCode, NotFoundException, Param, Post, Req, Res, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
@@ -20,6 +20,7 @@ import { AiAttachmentsService, MAX_ATTACHMENT_BYTES } from './ai-attachments.ser
 import { LlmService } from './llm.service';
 import { ChatAgentService } from './agent/chat-agent.service';
 import { AiUsageService } from './ai-usage.service';
+import type { Response } from 'express';
 
 type AbilityRequest = { ability: AppAbility };
 
@@ -72,25 +73,34 @@ export class AiController {
     return { jobId: job.id };
   }
 
-  // Stateless — the full transcript is sent every call (the page holds
-  // conversation state client-side, see AI Authoring's own comment). No
-  // course scoping needed: this is a plain chat completion, not a write.
-  // Authors only: without a permission here any signed-in person, also a
-  // learner, could spend the company's AI budget.
+  // Stateless: the full transcript is sent every call (the page holds the conversation).
+  // Authors only: without a permission here any signed-in person, also a learner, could spend the
+  // company's AI budget. The answer streams as one JSON event per line (see ChatEvent). Refusals that
+  // come before the first byte are normal HTTP errors, so the page handles them as it does for any call.
   @Post('chat')
+  @HttpCode(200)
   @CheckAbility('create', 'Course')
-  async chat(@CurrentUser() user: CurrentUserPayload, @Body() dto: ChatDto) {
+  async chat(@CurrentUser() user: CurrentUserPayload, @Body() dto: ChatDto, @Res() res: Response) {
     await this.assertDraftingEnabled(user.orgId);
     const webSearch = dto.tools?.includes('web_search') === true;
     if (webSearch && !(await this.webSearchAllowed(user.orgId))) {
       throw apiError(403, 'web_search_off', 'Web search is switched off for this company.');
     }
     await this.usage.consume(user.orgId, 'chat');
+
+    res.status(200).set({ 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', 'X-Accel-Buffering': 'no' });
+    res.flushHeaders();
+    const gone = new AbortController();
+    res.on('close', () => gone.abort());
+    const send = (event: object) => {
+      if (!res.writableEnded) res.write(`${JSON.stringify(event)}\n`);
+    };
     try {
-      if (!webSearch) return { reply: await this.llm.chat(dto.messages), sources: [], steps: [] };
-      return await this.chatAgent.reply({ orgId: user.orgId, userId: user.id }, dto.messages);
+      await this.chatAgent.reply({ orgId: user.orgId, userId: user.id }, dto.messages, webSearch, send, gone.signal);
     } catch {
-      throw apiError(502, 'ai_unavailable', 'The AI service did not answer. Try again.');
+      send({ type: 'error', message: 'The AI service did not answer. Try again.' });
+    } finally {
+      res.end();
     }
   }
 
