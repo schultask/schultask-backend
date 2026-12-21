@@ -103,6 +103,8 @@ export class AuthController {
       where: { id: user.id },
       include: { userRoles: { include: { role: true } } },
     });
-    return rest;
+    // The company owner is the one person who sees billing, so the app needs to know who that is.
+    const org = await this.prisma.organization.findUnique({ where: { id: user.orgId }, select: { ownerId: true } });
+    return { ...rest, isOwner: org?.ownerId === user.id };
   }
 }
