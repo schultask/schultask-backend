@@ -18,14 +18,14 @@ export const courseTreeInclude = {
 
 // Lessons the learner finished (from the lesson_completed events the server
 // writes in AssignmentsService.completeLesson) and how many times they
-// submitted each quiz block, for the given courses. One query each, whatever
+// submitted each quiz block and how many extra attempts they were granted, for the given courses. One query each, whatever
 // the number of courses.
 export async function loadLearnerActivity(prisma: Db, userId: string, courses: CourseTree[]) {
   const lessonIds = courses.flatMap((c) => c.modules.flatMap((m) => m.lessons.map((l) => l.id)));
   const blockIds = courses.flatMap((c) =>
     c.modules.flatMap((m) => m.lessons.flatMap((l) => l.blocks.filter((b) => b.type === 'quiz').map((b) => b.id))),
   );
-  const [completedRows, attemptRows] = await Promise.all([
+  const [completedRows, attemptRows, grantRows] = await Promise.all([
     prisma.learningEvent.findMany({
       where: { userId, verb: 'lesson_completed', objectType: 'lesson', objectId: { in: lessonIds } },
       distinct: ['objectId'],
@@ -36,10 +36,17 @@ export async function loadLearnerActivity(prisma: Db, userId: string, courses: C
       where: { userId, verb: 'quiz_submitted', objectId: { in: blockIds } },
       _count: { _all: true },
     }),
+    prisma.quizAttemptGrant.groupBy({
+      by: ['blockId'],
+      where: { enrollment: { userId }, blockId: { in: blockIds } },
+      _sum: { extraAttempts: true },
+    }),
   ]);
   return {
     completed: new Set(completedRows.map((r) => r.objectId)),
     attempts: new Map(attemptRows.map((r) => [r.objectId, r._count._all])),
+    // Extra attempts a manager granted this learner, per quiz block.
+    granted: new Map(grantRows.map((r) => [r.blockId, r._sum.extraAttempts ?? 0])),
   };
 }
 

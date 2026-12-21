@@ -12,6 +12,8 @@ import { SubmitQuizDto } from './dto/submit-quiz.dto';
 import { courseTreeInclude, loadLearnerActivity } from './learner-activity';
 import { AnswerQuestionDto } from './dto/answer-question.dto';
 import { apiError } from '../common/api-error';
+import { AuditService } from '../audit/audit.service';
+import { GrantQuizAttemptsDto } from './dto/grant-quiz-attempts.dto';
 import {
   certificateInfo,
   completionBlocker,
@@ -19,7 +21,10 @@ import {
   enrollmentProgress,
   isQuizContent,
   learnerProgress,
+  QuizContent,
   QuizQuestion,
+  quizAccess,
+  quizAttemptLimit,
   toIsoDate,
 } from './learner-course';
 
@@ -49,6 +54,7 @@ export class AssignmentsService {
     private readonly storage: StorageService,
     private readonly certificates: CertificatesService,
     private readonly notifications: NotificationsService,
+    private readonly audit: AuditService,
   ) {}
 
   // Three kinds of id cross an org boundary here — the course, every target
@@ -248,7 +254,7 @@ export class AssignmentsService {
     ]);
 
     return enrollments.map(({ course, ...enrollment }) => {
-      const progress = learnerProgress(course, activity.completed, enrollment.status !== 'not_started', activity.attempts);
+      const progress = learnerProgress(course, activity.completed, enrollment.status !== 'not_started', activity.attempts, activity.granted);
       const assignment = assigned.get(course.id);
       const { modules: _modules, ...courseRow } = course;
       return {
@@ -285,7 +291,7 @@ export class AssignmentsService {
       this.assignmentInfo(userId, [course.id]),
       this.prisma.user.findUniqueOrThrow({ where: { id: course.createdBy }, select: { id: true, name: true } }),
     ]);
-    const progress = learnerProgress(course, activity.completed, enrollment.status !== 'not_started', activity.attempts);
+    const progress = learnerProgress(course, activity.completed, enrollment.status !== 'not_started', activity.attempts, activity.granted);
     const assignment = assigned.get(course.id);
 
     // The answer key (correctOptionId) must never reach the learner's browser
@@ -376,12 +382,27 @@ export class AssignmentsService {
     return { block, content: block.contentJson };
   }
 
+  // The attempt limit this learner has on a quiz: the author's limit plus any
+  // manager grant. `db` is a transaction when the caller holds the enrollment lock.
+  private async attemptLimit(db: Pick<PrismaService, 'quizAttemptGrant'>, enrollmentId: string, blockId: string, content: QuizContent) {
+    const granted = await db.quizAttemptGrant.aggregate({ where: { enrollmentId, blockId }, _sum: { extraAttempts: true } });
+    return quizAttemptLimit(content, granted._sum.extraAttempts ?? 0);
+  }
+
   // Per-question feedback right after the learner answers inside a knowledge
   // check. Reveals that one question's answer by design.
   async answerQuestion(userId: string, enrollmentId: string, lessonId: string, blockId: string, dto: AnswerQuestionDto) {
     const { content } = await this.findQuizBlock(userId, enrollmentId, lessonId, blockId);
     const question = content.questions.find((q) => q.id === dto.questionId);
     if (!question) throw new NotFoundException('Question not found');
+
+    const [attemptsMade, passed] = await Promise.all([
+      this.prisma.learningEvent.count({ where: { userId, verb: 'quiz_submitted', objectId: blockId } }),
+      this.prisma.blockCompletion.count({ where: { enrollmentId, blockId } }),
+    ]);
+    if (!quizAccess(attemptsMade, passed > 0, await this.attemptLimit(this.prisma, enrollmentId, blockId, content)).canSeeAnswers) {
+      throw apiError(HttpStatus.CONFLICT, 'quiz_not_finished', 'The answers show after you pass the quiz or use all your attempts.');
+    }
     return {
       questionId: question.id,
       correct: isQuestionCorrect(question, dto.answer),
@@ -409,13 +430,16 @@ export class AssignmentsService {
     // silently failing every quiz written before passingScorePct existed.
     const passMarkPct = content.passingScorePct ?? 0;
     const passed = scorePct >= passMarkPct;
-    const attemptNumber =
-      (await this.prisma.learningEvent.count({
-        where: { userId, verb: 'quiz_submitted', objectId: blockId },
-      })) + 1;
-
-    await this.prisma.$transaction([
-      this.prisma.learningEvent.create({
+    const attemptNumber = await this.prisma.$transaction(async (tx) => {
+      // One submission at a time per enrollment, so parallel requests cannot
+      // each pass the attempt check and go over the cap (same lock as completeLesson).
+      await tx.$queryRaw`SELECT 1 FROM "enrollments" WHERE "id" = ${enrollmentId} FOR UPDATE`;
+      const attemptsMade = await tx.learningEvent.count({ where: { userId, verb: 'quiz_submitted', objectId: blockId } });
+      if (!quizAccess(attemptsMade, false, await this.attemptLimit(tx, enrollmentId, blockId, content)).canSubmit) {
+        throw apiError(HttpStatus.CONFLICT, 'attempts_exhausted', 'You used all your attempts for this quiz. Ask your manager for help.');
+      }
+      const attemptNumber = attemptsMade + 1;
+      await tx.learningEvent.create({
         data: {
           orgId,
           userId,
@@ -426,10 +450,11 @@ export class AssignmentsService {
           // given); it feeds the question difficulty in course analytics.
           result: { scorePct, correctCount, totalCount, passed, attemptNumber, questions: Object.fromEntries(questions.map((q) => [q.id, isQuestionCorrect(q, dto.answers[q.id])])) },
         },
-      }),
+      });
       // A pass is what lets the lesson be completed (see completeLesson).
-      ...(passed ? [this.prisma.blockCompletion.createMany({ data: [{ enrollmentId, blockId }], skipDuplicates: true })] : []),
-    ]);
+      if (passed) await tx.blockCompletion.createMany({ data: [{ enrollmentId, blockId }], skipDuplicates: true });
+      return attemptNumber;
+    });
 
     const optionText = (q: QuizQuestion, ids: string[]) =>
       ids.map((id) => q.options.find((o) => o.id === id)?.text).filter((t): t is string => !!t);
@@ -544,6 +569,35 @@ export class AssignmentsService {
     // Reaching 100% is when a certificate becomes due (if its conditions hold).
     const certificate = updated.status === EnrollmentStatus.completed ? await this.certificates.issueIfEligible(enrollmentId) : null;
     return { ...updated, certificateId: certificate?.id ?? null };
+  }
+
+  // A manager or admin gives one learner more attempts on a quiz that has a
+  // limit. The course is resolved through CASL first (Enrollment has no org_id),
+  // so a grant can only reach learners of the caller's own company.
+  async grantQuizAttempts(ability: AppAbility, orgId: string, grantedById: string, courseId: string, enrollmentId: string, dto: GrantQuizAttemptsDto) {
+    await this.courses.findCourseOrThrow(ability, courseId, 'read');
+    const enrollment = await this.prisma.enrollment.findFirst({ where: { id: enrollmentId, courseId }, select: { id: true, userId: true } });
+    if (!enrollment) throw new NotFoundException('Enrollment not found');
+    const block = await this.prisma.lessonBlock.findFirst({
+      where: { id: dto.blockId, type: 'quiz', lesson: { module: { courseId } } },
+      select: { contentJson: true },
+    });
+    if (!block) throw new NotFoundException('Quiz not found');
+    if (!isQuizContent(block.contentJson) || quizAttemptLimit(block.contentJson, 0) === 0) {
+      throw apiError(HttpStatus.CONFLICT, 'quiz_unlimited', 'This quiz has no attempt limit, so there is nothing to grant.');
+    }
+    const grant = await this.prisma.quizAttemptGrant.create({
+      data: { enrollmentId, blockId: dto.blockId, extraAttempts: dto.extraAttempts, reason: dto.reason, grantedById },
+    });
+    await this.audit.log({
+      orgId,
+      userId: grantedById,
+      action: 'quiz.attempts_granted',
+      objectType: 'enrollment',
+      objectId: enrollmentId,
+      details: { blockId: dto.blockId, learnerId: enrollment.userId, extraAttempts: dto.extraAttempts, reason: dto.reason ?? null },
+    });
+    return { id: grant.id, extraAttempts: grant.extraAttempts };
   }
 
   // Manager/admin view of who's enrolled in a course — scoped by resolving

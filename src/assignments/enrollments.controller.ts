@@ -11,6 +11,7 @@ import { apiError } from '../common/api-error';
 import { SubmitQuizDto } from './dto/submit-quiz.dto';
 import { AnswerQuestionDto } from './dto/answer-question.dto';
 import { PutNoteDto } from './dto/put-note.dto';
+import { GrantQuizAttemptsDto } from './dto/grant-quiz-attempts.dto';
 
 type AbilityRequest = { ability: AppAbility };
 
@@ -116,5 +117,23 @@ export class EnrollmentsController {
       throw apiError(HttpStatus.FORBIDDEN, 'named_results_restricted', 'Named results are for admins.');
     }
     return this.assignments.findEnrollmentsForCourse(req.ability, courseId);
+  }
+
+  // Give one learner more attempts on a limited quiz. Same gate as the
+  // enrollment list above: it names a person's quiz result, so a manager needs
+  // named results switched on. Every grant is written to the audit log.
+  @Post('courses/:courseId/enrollments/:enrollmentId/quiz-attempt-grants')
+  @CheckAbility('create', 'Assignment')
+  async grantQuizAttempts(
+    @Req() req: AbilityRequest,
+    @CurrentUser() user: CurrentUserPayload,
+    @Param('courseId') courseId: string,
+    @Param('enrollmentId') enrollmentId: string,
+    @Body() dto: GrantQuizAttemptsDto,
+  ) {
+    if (!(await this.named.canSee(user.id, user.orgId))) {
+      throw apiError(HttpStatus.FORBIDDEN, 'named_results_restricted', 'Named results are for admins.');
+    }
+    return this.assignments.grantQuizAttempts(req.ability, user.orgId, user.id, courseId, enrollmentId, dto);
   }
 }

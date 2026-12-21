@@ -9,13 +9,13 @@ datasource db {
 
 model Organization {
   // The one organization that holds the ready-made catalog courses. It has no real users.
-  isCatalog Boolean  @default(false) @map("is_catalog")
+  isCatalog           Boolean   @default(false) @map("is_catalog")
   // Set when the owner deletes the company. Everyone is locked out at once;
   // the purge job then removes all rows and files.
   deletionRequestedAt DateTime? @map("deletion_requested_at")
-  id        String   @id @default(uuid())
-  name      String
-  createdAt DateTime @default(now()) @map("created_at")
+  id                  String    @id @default(uuid())
+  name                String
+  createdAt           DateTime  @default(now()) @map("created_at")
 
   users                         User[]
   roles                         Role[]
@@ -100,6 +100,7 @@ model User {
   assignmentTargets  AssignmentTarget[]
   enrollments        Enrollment[]
   learningEvents     LearningEvent[]
+  attemptGrantsGiven QuizAttemptGrant[]
   sentInvites        Invite[]
   lessonNotes        LessonNote[]
   certificates       Certificate[]
@@ -118,9 +119,9 @@ model User {
 // seeded once and referenced by every org's users — not duplicated per org.
 // A Role with a real orgId is an org-specific custom role.
 model Role {
-  id    String  @id @default(uuid())
-  orgId String? @map("org_id")
-  name  String
+  id       String  @id @default(uuid())
+  orgId    String? @map("org_id")
+  name     String
   // Custom roles only: the screens the person gets (manager or learner).
   // What they may do is decided by the permissions alone.
   baseRole String? @map("base_role")
@@ -297,8 +298,9 @@ model LessonBlock {
   contentJson Json?             @map("content_json")
   sortOrder   Int               @default(0) @map("sort_order")
 
-  lesson      Lesson            @relation(fields: [lessonId], references: [id], onDelete: Cascade)
-  completions BlockCompletion[]
+  lesson        Lesson             @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+  completions   BlockCompletion[]
+  attemptGrants QuizAttemptGrant[]
 
   @@map("lesson_blocks")
 }
@@ -316,6 +318,26 @@ model BlockCompletion {
 
   @@id([enrollmentId, blockId])
   @@map("block_completions")
+}
+
+// A manager or admin giving one learner more attempts on a quiz that has an
+// attempt limit. Only ever added: the learner's limit is the quiz's own limit
+// plus the sum of these rows, and the earlier attempts stay in the history.
+model QuizAttemptGrant {
+  id            String   @id @default(uuid())
+  enrollmentId  String   @map("enrollment_id")
+  blockId       String   @map("block_id")
+  extraAttempts Int      @map("extra_attempts")
+  reason        String?
+  grantedById   String?  @map("granted_by_id")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  enrollment Enrollment  @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+  block      LessonBlock @relation(fields: [blockId], references: [id], onDelete: Cascade)
+  grantedBy  User?       @relation(fields: [grantedById], references: [id], onDelete: SetNull)
+
+  @@index([enrollmentId, blockId])
+  @@map("quiz_attempt_grants")
 }
 
 // PLAN.md's section-4 sketch has a nullable `team_id` here for group
@@ -382,6 +404,7 @@ model Enrollment {
 
   certificate      Certificate?
   blockCompletions BlockCompletion[]
+  attemptGrants    QuizAttemptGrant[]
 
   @@unique([userId, courseId])
   @@map("enrollments")

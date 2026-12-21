@@ -1,4 +1,4 @@
-import { completionBlocker, CourseTree, enrollmentProgress } from './learner-course';
+import { completionBlocker, CourseTree, enrollmentProgress, quizAccess, quizAttemptLimit, quizMaxAttempts } from './learner-course';
 
 // Requirement FA2.1.7: the server applies the completion rule, so a direct
 // call cannot complete a lesson whose rule is not fulfilled.
@@ -60,5 +60,54 @@ describe('enrollmentProgress', () => {
   it('counts every lesson when none is required', () => {
     const allOptional = { modules: [{ lessons: [lesson('a', [], false), lesson('b', [], false)] }] } as unknown as CourseTree;
     expect(enrollmentProgress(allOptional, new Set(['a']))).toBe(50);
+  });
+});
+
+// The attempt limit and the answer key (FA2.2.13, FA2.2.17).
+describe('quizAccess', () => {
+  it('never stops submissions when the quiz has no limit', () => {
+    expect(quizAccess(0, false, 0)).toEqual({ canSubmit: true, canSeeAnswers: false });
+    expect(quizAccess(500, false, 0)).toEqual({ canSubmit: true, canSeeAnswers: false });
+  });
+
+  it('lets a learner submit until the limit, and hides the answers meanwhile', () => {
+    expect(quizAccess(2, false, 3)).toEqual({ canSubmit: true, canSeeAnswers: false });
+  });
+
+  it('stops submissions at the limit and then shows the answers', () => {
+    expect(quizAccess(3, false, 3)).toEqual({ canSubmit: false, canSeeAnswers: true });
+  });
+
+  it('shows the answers once the quiz is passed, limit or not', () => {
+    expect(quizAccess(1, true, 0).canSeeAnswers).toBe(true);
+    expect(quizAccess(1, true, 3).canSeeAnswers).toBe(true);
+  });
+});
+
+describe('quizMaxAttempts', () => {
+  it('reads a positive whole number and treats everything else as unlimited', () => {
+    const q = (maxAttempts?: unknown) => ({ questions: [], maxAttempts }) as never;
+    expect(quizMaxAttempts(q(3))).toBe(3);
+    expect(quizMaxAttempts(q())).toBe(0);
+    for (const bad of [0, -1, 2.5, '3', null]) expect(quizMaxAttempts(q(bad))).toBe(0);
+  });
+});
+
+describe('quizAttemptLimit', () => {
+  const q = (maxAttempts?: number) => ({ questions: [], maxAttempts }) as never;
+
+  it('adds the manager grants to the quiz limit', () => {
+    expect(quizAttemptLimit(q(3), 0)).toBe(3);
+    expect(quizAttemptLimit(q(3), 2)).toBe(5);
+  });
+
+  it('stays unlimited when the quiz has no limit, grants or not', () => {
+    expect(quizAttemptLimit(q(), 0)).toBe(0);
+    expect(quizAttemptLimit(q(), 4)).toBe(0);
+  });
+
+  it('opens submitting again once a grant raises the limit', () => {
+    expect(quizAccess(3, false, quizAttemptLimit(q(3), 0)).canSubmit).toBe(false);
+    expect(quizAccess(3, false, quizAttemptLimit(q(3), 2)).canSubmit).toBe(true);
   });
 });

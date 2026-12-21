@@ -13,7 +13,22 @@ type LessonWithBlocks = Lesson & { blocks: LessonBlock[] };
 export type LessonKind = 'video' | 'reading' | 'quiz';
 export type LessonStatus = 'completed' | 'in_progress' | 'not_started' | 'locked';
 
-export const MAX_QUIZ_ATTEMPTS = 3;
+// The limit one learner has: the author's limit plus whatever a manager granted
+// that learner. Still 0 (unlimited) when the author set no limit.
+export function quizAttemptLimit(content: QuizContent, grantedAttempts: number) {
+  const max = quizMaxAttempts(content);
+  return max > 0 ? max + grantedAttempts : 0;
+}
+
+// What a learner may do with one quiz, given how many times they submitted it,
+// whether they passed, and the author's limit (0 = unlimited, the default:
+// most courses inform and a quiz there is for practice). Submitting stops at the
+// limit. The answer key opens only once the quiz is passed or the attempts are
+// used up, so it cannot be read first and then used to pass.
+export function quizAccess(attemptsMade: number, passed: boolean, maxAttempts: number) {
+  const exhausted = maxAttempts > 0 && attemptsMade >= maxAttempts;
+  return { canSubmit: !exhausted, canSeeAnswers: passed || exhausted };
+}
 
 export type QuizQuestion = {
   id: string;
@@ -25,7 +40,14 @@ export type QuizQuestion = {
   explanation?: string;
   topic?: string;
 };
-export type QuizContent = { questions: QuizQuestion[]; passingScorePct?: number };
+// maxAttempts: how many submissions the learner gets. Absent or 0 = unlimited.
+export type QuizContent = { questions: QuizQuestion[]; passingScorePct?: number; maxAttempts?: number };
+
+// Anything but a positive whole number means "no limit", so a bad value in
+// stored content can never lock learners out.
+export function quizMaxAttempts(content: QuizContent) {
+  return Number.isInteger(content.maxAttempts) && (content.maxAttempts as number) > 0 ? (content.maxAttempts as number) : 0;
+}
 
 export function isQuizContent(value: unknown): value is QuizContent {
   return !!value && typeof value === 'object' && Array.isArray((value as { questions?: unknown }).questions);
@@ -74,6 +96,7 @@ export function learnerProgress(
   completed: Set<string>,
   started: boolean,
   quizAttempts: Map<string, number>,
+  grantedAttempts: Map<string, number>,
 ) {
   const lessonMeta: Record<string, LessonMeta> = {};
   const modules: { id: string; title: string; lessonCount: number; completedLessonCount: number }[] = [];
@@ -98,8 +121,8 @@ export function learnerProgress(
           ? {
               questionCount: quiz.content.questions.length,
               passMarkPct: quiz.content.passingScorePct ?? 0,
-              attempt: Math.min((quizAttempts.get(quiz.blockId) ?? 0) + 1, MAX_QUIZ_ATTEMPTS),
-              maxAttempts: MAX_QUIZ_ATTEMPTS,
+              attempt: Math.min((quizAttempts.get(quiz.blockId) ?? 0) + 1, quizAttemptLimit(quiz.content, grantedAttempts.get(quiz.blockId) ?? 0) || Infinity),
+              maxAttempts: quizAttemptLimit(quiz.content, grantedAttempts.get(quiz.blockId) ?? 0),
               timed: false,
             }
           : null,
