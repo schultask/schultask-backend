@@ -133,7 +133,8 @@ export class NotificationsService {
     const entries: NewNotification[] = [];
     for (const { userId, assignment } of targets) {
       const enrollment = byPair.get(`${userId}:${assignment.courseId}`);
-      if (!enrollment || enrollment.status === 'completed' || !assignment.dueDate) continue;
+      // A due date from before the learner's current run (a repeated course) is not theirs to miss.
+      if (!enrollment || enrollment.status === 'completed' || !assignment.dueDate || assignment.dueDate < enrollment.cycleStartedAt) continue;
       const daysLeft = Math.round((assignment.dueDate.getTime() - today.getTime()) / DAY_MS);
       const overdue = daysLeft < 0;
       if (!overdue && (assignment.remindDaysBefore === null || daysLeft > assignment.remindDaysBefore)) continue;

@@ -9,7 +9,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { AppAbility } from '../casl/casl-ability.factory';
 import { CreateAssignmentDto } from './dto/create-assignment.dto';
 import { SubmitQuizDto } from './dto/submit-quiz.dto';
-import { courseTreeInclude, loadLearnerActivity } from './learner-activity';
+import { courseTreeInclude, cycleStarts, loadLearnerActivity } from './learner-activity';
 import { AnswerQuestionDto } from './dto/answer-question.dto';
 import { apiError } from '../common/api-error';
 import { AuditService } from '../audit/audit.service';
@@ -224,7 +224,11 @@ export class AssignmentsService {
       include: { assignment: { include: { creator: { select: { id: true, name: true } } } } },
     });
     const byCourse = new Map<string, { dueDate: Date | null; assignedBy: { id: string; name: string }; newest: Date }>();
-    for (const { assignment } of targets) {
+    // A due date from before the learner's current run belongs to an earlier run (see Enrollment.cycleStartedAt).
+    const starts = await cycleStarts(this.prisma, userId, courseIds);
+    for (const { assignment: original } of targets) {
+      const runStart = starts.get(original.courseId);
+      const assignment = original.dueDate && runStart && original.dueDate < runStart ? { ...original, dueDate: null } : original;
       const known = byCourse.get(assignment.courseId);
       const dueDate =
         known?.dueDate && assignment.dueDate
@@ -384,9 +388,14 @@ export class AssignmentsService {
 
   // The attempt limit this learner has on a quiz: the author's limit plus any
   // manager grant. `db` is a transaction when the caller holds the enrollment lock.
-  private async attemptLimit(db: Pick<PrismaService, 'quizAttemptGrant'>, enrollmentId: string, blockId: string, content: QuizContent) {
-    const granted = await db.quizAttemptGrant.aggregate({ where: { enrollmentId, blockId }, _sum: { extraAttempts: true } });
+  private async attemptLimit(db: Pick<PrismaService, 'quizAttemptGrant'>, enrollmentId: string, blockId: string, content: QuizContent, since: Date) {
+    const granted = await db.quizAttemptGrant.aggregate({ where: { enrollmentId, blockId, createdAt: { gte: since } }, _sum: { extraAttempts: true } });
     return quizAttemptLimit(content, granted._sum.extraAttempts ?? 0);
+  }
+
+  // Attempts count from the start of the learner's current run of the course (Enrollment.cycleStartedAt).
+  private async attemptsMade(db: Pick<PrismaService, 'learningEvent'>, userId: string, blockId: string, since: Date) {
+    return db.learningEvent.count({ where: { userId, verb: 'quiz_submitted', objectId: blockId, createdAt: { gte: since } } });
   }
 
   // Per-question feedback right after the learner answers inside a knowledge
@@ -396,11 +405,12 @@ export class AssignmentsService {
     const question = content.questions.find((q) => q.id === dto.questionId);
     if (!question) throw new NotFoundException('Question not found');
 
+    const { cycleStartedAt: since } = await this.prisma.enrollment.findUniqueOrThrow({ where: { id: enrollmentId }, select: { cycleStartedAt: true } });
     const [attemptsMade, passed] = await Promise.all([
-      this.prisma.learningEvent.count({ where: { userId, verb: 'quiz_submitted', objectId: blockId } }),
+      this.attemptsMade(this.prisma, userId, blockId, since),
       this.prisma.blockCompletion.count({ where: { enrollmentId, blockId } }),
     ]);
-    if (!quizAccess(attemptsMade, passed > 0, await this.attemptLimit(this.prisma, enrollmentId, blockId, content)).canSeeAnswers) {
+    if (!quizAccess(attemptsMade, passed > 0, await this.attemptLimit(this.prisma, enrollmentId, blockId, content, since)).canSeeAnswers) {
       throw apiError(HttpStatus.CONFLICT, 'quiz_not_finished', 'The answers show after you pass the quiz or use all your attempts.');
     }
     return {
@@ -434,8 +444,9 @@ export class AssignmentsService {
       // One submission at a time per enrollment, so parallel requests cannot
       // each pass the attempt check and go over the cap (same lock as completeLesson).
       await tx.$queryRaw`SELECT 1 FROM "enrollments" WHERE "id" = ${enrollmentId} FOR UPDATE`;
-      const attemptsMade = await tx.learningEvent.count({ where: { userId, verb: 'quiz_submitted', objectId: blockId } });
-      if (!quizAccess(attemptsMade, false, await this.attemptLimit(tx, enrollmentId, blockId, content)).canSubmit) {
+      const { cycleStartedAt: since } = await tx.enrollment.findUniqueOrThrow({ where: { id: enrollmentId }, select: { cycleStartedAt: true } });
+      const attemptsMade = await this.attemptsMade(tx, userId, blockId, since);
+      if (!quizAccess(attemptsMade, false, await this.attemptLimit(tx, enrollmentId, blockId, content, since)).canSubmit) {
         throw apiError(HttpStatus.CONFLICT, 'attempts_exhausted', 'You used all your attempts for this quiz. Ask your manager for help.');
       }
       const attemptNumber = attemptsMade + 1;
@@ -622,12 +633,12 @@ export class AssignmentsService {
     const [attemptRows, grantRows] = await Promise.all([
       this.prisma.learningEvent.groupBy({
         by: ['userId', 'objectId'],
-        where: { verb: 'quiz_submitted', objectId: { in: blockIds }, userId: { in: enrollments.map((e) => e.userId) } },
+        where: { verb: 'quiz_submitted', objectId: { in: blockIds }, OR: enrollments.map((e) => ({ userId: e.userId, createdAt: { gte: e.cycleStartedAt } })) },
         _count: { _all: true },
       }),
       this.prisma.quizAttemptGrant.groupBy({
         by: ['enrollmentId', 'blockId'],
-        where: { enrollmentId: { in: enrollments.map((e) => e.id) }, blockId: { in: blockIds } },
+        where: { blockId: { in: blockIds }, OR: enrollments.map((e) => ({ enrollmentId: e.id, createdAt: { gte: e.cycleStartedAt } })) },
         _sum: { extraAttempts: true },
       }),
     ]);

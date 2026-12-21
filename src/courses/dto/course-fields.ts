@@ -19,6 +19,14 @@ export class CourseFieldsDto {
   @Max(120)
   certificateValidMonths?: number | null;
 
+  // null = the course never repeats
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsInt()
+  @Min(1)
+  @Max(120)
+  repeatEveryMonths?: number | null;
+
   @IsOptional()
   @IsArray()
   @ArrayMaxSize(2)

@@ -208,6 +208,8 @@ model Course {
   version                Int            @default(1)
   // Months a certificate stays valid after completion; null = never expires.
   certificateValidMonths Int?           @default(12) @map("certificate_valid_months")
+  // Mandatory course repeats this many months after a learner completes it (FA3.1.5). null = never.
+  repeatEveryMonths      Int?           @map("repeat_every_months")
   // When the course was last published; null while a draft.
   publishedAt            DateTime?      @map("published_at")
   // Running AI draft job of this course; cleared when the job ends.
@@ -391,13 +393,16 @@ enum EnrollmentStatus {
 // manager views a course's enrollments by resolving the Course (org-scoped)
 // first. See EnrollmentsService.
 model Enrollment {
-  id          String           @id @default(uuid())
-  userId      String           @map("user_id")
-  courseId    String           @map("course_id")
-  status      EnrollmentStatus @default(not_started)
-  progressPct Int              @default(0) @map("progress_pct")
-  startedAt   DateTime?        @map("started_at")
-  completedAt DateTime?        @map("completed_at")
+  id             String           @id @default(uuid())
+  userId         String           @map("user_id")
+  courseId       String           @map("course_id")
+  status         EnrollmentStatus @default(not_started)
+  progressPct    Int              @default(0) @map("progress_pct")
+  startedAt      DateTime?        @map("started_at")
+  completedAt    DateTime?        @map("completed_at")
+  // Start of the current run. A repeat (Course.repeatEveryMonths) moves it forward; lessons done,
+  // quiz attempts and grants before it belong to an earlier run and no longer count.
+  cycleStartedAt DateTime         @default(now()) @map("cycle_started_at")
 
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
   course Course @relation(fields: [courseId], references: [id], onDelete: Cascade)

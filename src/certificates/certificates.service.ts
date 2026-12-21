@@ -96,7 +96,7 @@ export class CertificatesService {
     let quizScorePct: number | null = null;
     const finalQuiz = lastQuizBlock(course);
     if (finalQuiz) {
-      const best = await this.bestPassedResult(user.id, finalQuiz.id);
+      const best = await this.bestPassedResult(user.id, finalQuiz.id, enrollment.cycleStartedAt);
       if (!best) return null;
       quizScorePct = best.scorePct;
     }
@@ -140,9 +140,10 @@ export class CertificatesService {
     throw apiError(HttpStatus.INTERNAL_SERVER_ERROR, 'certificate_id_exhausted', 'Could not issue the certificate.');
   }
 
-  private async bestPassedResult(userId: string, blockId: string) {
+  // Only passes from the learner's current run of the course count (Enrollment.cycleStartedAt).
+  private async bestPassedResult(userId: string, blockId: string, since: Date) {
     const events = await this.prisma.learningEvent.findMany({
-      where: { userId, verb: 'quiz_submitted', objectId: blockId },
+      where: { userId, verb: 'quiz_submitted', objectId: blockId, createdAt: { gte: since } },
       select: { result: true },
     });
     return events
@@ -218,12 +219,12 @@ export class CertificatesService {
       loadLearnerActivity(this.prisma, userId, [course]),
       streakDays(this.prisma, userId),
       this.prisma.learningEvent.findMany({
-        where: { userId, verb: 'lesson_completed', objectType: 'lesson', objectId: { in: lessonIds } },
+        where: { userId, verb: 'lesson_completed', objectType: 'lesson', objectId: { in: lessonIds }, createdAt: { gte: enrollment.cycleStartedAt } },
         select: { objectId: true, result: true },
         orderBy: { createdAt: 'asc' },
       }),
       this.prisma.learningEvent.findMany({
-        where: { userId, verb: 'quiz_submitted', objectType: 'lesson_block' },
+        where: { userId, verb: 'quiz_submitted', objectType: 'lesson_block', createdAt: { gte: enrollment.cycleStartedAt } },
         select: { objectId: true, result: true },
       }),
     ]);

@@ -16,29 +16,40 @@ export const courseTreeInclude = {
   },
 } satisfies Prisma.CourseInclude;
 
+const BEGINNING = new Date(0);
+
+// When each of the learner's current runs of these courses began (Enrollment.cycleStartedAt). A course
+// they are not enrolled in counts from the beginning.
+export async function cycleStarts(prisma: Db, userId: string, courseIds: string[]) {
+  const rows = await prisma.enrollment.findMany({ where: { userId, courseId: { in: courseIds } }, select: { courseId: true, cycleStartedAt: true } });
+  return new Map(rows.map((r) => [r.courseId, r.cycleStartedAt]));
+}
+
 // Lessons the learner finished (from the lesson_completed events the server
 // writes in AssignmentsService.completeLesson) and how many times they
 // submitted each quiz block and how many extra attempts they were granted, for the given courses. One query each, whatever
 // the number of courses.
 export async function loadLearnerActivity(prisma: Db, userId: string, courses: CourseTree[]) {
-  const lessonIds = courses.flatMap((c) => c.modules.flatMap((m) => m.lessons.map((l) => l.id)));
-  const blockIds = courses.flatMap((c) =>
-    c.modules.flatMap((m) => m.lessons.flatMap((l) => l.blocks.filter((b) => b.type === 'quiz').map((b) => b.id))),
-  );
+  // Only what happened in the current run of each course counts (see Enrollment.cycleStartedAt).
+  const starts = await cycleStarts(prisma, userId, courses.map((c) => c.id));
+  const inRun = (pick: (c: CourseTree) => string[], field: 'objectId' | 'blockId') =>
+    courses.map((c) => ({ [field]: { in: pick(c) }, createdAt: { gte: starts.get(c.id) ?? BEGINNING } }));
+  const lessonsOf = (c: CourseTree) => c.modules.flatMap((m) => m.lessons.map((l) => l.id));
+  const quizzesOf = (c: CourseTree) => c.modules.flatMap((m) => m.lessons.flatMap((l) => l.blocks.filter((b) => b.type === 'quiz').map((b) => b.id)));
   const [completedRows, attemptRows, grantRows] = await Promise.all([
     prisma.learningEvent.findMany({
-      where: { userId, verb: 'lesson_completed', objectType: 'lesson', objectId: { in: lessonIds } },
+      where: { userId, verb: 'lesson_completed', objectType: 'lesson', OR: inRun(lessonsOf, 'objectId') },
       distinct: ['objectId'],
       select: { objectId: true },
     }),
     prisma.learningEvent.groupBy({
       by: ['objectId'],
-      where: { userId, verb: 'quiz_submitted', objectId: { in: blockIds } },
+      where: { userId, verb: 'quiz_submitted', OR: inRun(quizzesOf, 'objectId') },
       _count: { _all: true },
     }),
     prisma.quizAttemptGrant.groupBy({
       by: ['blockId'],
-      where: { enrollment: { userId }, blockId: { in: blockIds } },
+      where: { enrollment: { userId }, OR: inRun(quizzesOf, 'blockId') },
       _sum: { extraAttempts: true },
     }),
   ]);
