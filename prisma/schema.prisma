@@ -257,6 +257,9 @@ enum LessonContentType {
   quiz
   file
   image
+  audio
+  embed
+  acknowledgement
 }
 
 // A lesson is just an ordered title/container now — its actual content

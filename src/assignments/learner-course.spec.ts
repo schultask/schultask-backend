@@ -143,3 +143,19 @@ describe('minimum time rule', () => {
     expect(minimumTimeLeft(30, null, new Date())).toBe(30);
   });
 });
+
+describe('acknowledgement blocks (FA2.1.7 "acknowledged")', () => {
+  const course = {
+    modules: [{ id: 'm1', lessons: [lesson('l1', [block('b1', 'text'), block('ack', 'acknowledgement', { text: 'I read the policy' })])] }],
+  } as unknown as CourseTree;
+
+  it('blocks the lesson until the acknowledgement is confirmed', () => {
+    expect(completionBlocker(course, 'l1', new Set(), new Set())).toEqual({ code: 'blocks_incomplete', blockIds: ['ack'] });
+    expect(completionBlocker(course, 'l1', new Set(), new Set(['ack']))).toBeNull();
+  });
+
+  it('does not block on an acknowledgement with no statement', () => {
+    const empty = { modules: [{ id: 'm1', lessons: [lesson('l1', [block('ack', 'acknowledgement', { text: '  ' })])] }] } as unknown as CourseTree;
+    expect(completionBlocker(empty, 'l1', new Set(), new Set())).toBeNull();
+  });
+});

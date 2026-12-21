@@ -299,6 +299,7 @@ export class AssignmentsService {
     ]);
     const progress = learnerProgress(course, activity.completed, enrollment.status !== 'not_started', activity.attempts, activity.granted);
     const assignment = assigned.get(course.id);
+    const confirmed = await this.prisma.blockCompletion.findMany({ where: { enrollmentId, block: { type: 'acknowledgement' } }, select: { blockId: true } });
 
     // The answer key (correctOptionId) must never reach the learner's browser
     // before they submit — this is the one path a plain <img src>-style network
@@ -342,6 +343,7 @@ export class AssignmentsService {
       topicTags: course.topicTags,
       learningOutcomes: course.learningOutcomes,
       lessonMeta: progress.lessonMeta,
+      acknowledgedBlockIds: confirmed.map((c) => c.blockId),
       currentLessonId: progress.currentLessonId,
       certificate: certificateInfo(course, enrollment.status === 'completed'),
     };
@@ -543,6 +545,17 @@ export class AssignmentsService {
     await this.prisma.lessonOpening.createMany({ data: [{ enrollmentId, lessonId }], skipDuplicates: true });
   }
 
+  // The learner confirms an acknowledgement block. Like a passed quiz it leaves a BlockCompletion,
+  // and the lesson cannot be completed without it (completionBlocker).
+  async acknowledgeBlock(userId: string, enrollmentId: string, lessonId: string, blockId: string) {
+    const block = await this.prisma.lessonBlock.findFirst({
+      where: { id: blockId, lessonId, type: 'acknowledgement', lesson: { module: { course: { enrollments: { some: { id: enrollmentId, userId } } } } } },
+      select: { id: true },
+    });
+    if (!block) throw new NotFoundException('Block not found');
+    await this.prisma.blockCompletion.createMany({ data: [{ enrollmentId, blockId }], skipDuplicates: true });
+  }
+
   async completeLesson(userId: string, orgId: string, enrollmentId: string, lessonId: string) {
     const owned = await this.prisma.enrollment.findFirst({
       where: { id: enrollmentId, userId },
@@ -566,7 +579,7 @@ export class AssignmentsService {
           throw apiError(HttpStatus.CONFLICT, 'lesson_locked', 'Finish the earlier modules first.');
         }
         if (blocker) {
-          throw apiError(HttpStatus.CONFLICT, 'blocks_incomplete', 'Pass the quiz in this lesson first.', { blockIds: blocker.blockIds });
+          throw apiError(HttpStatus.CONFLICT, 'blocks_incomplete', 'Pass the quiz or confirm the acknowledgement in this lesson first.', { blockIds: blocker.blockIds });
         }
         // FA2.1.7 minimum time: measured from the server's record of when the learner opened the lesson.
         const lessonBlocks = course.modules.flatMap((m) => m.lessons).find((l) => l.id === lessonId)!.blocks;

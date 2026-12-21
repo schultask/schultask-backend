@@ -9,6 +9,7 @@ import { AppAbility } from '../casl/casl-ability.factory';
 import { apiError } from '../common/api-error';
 import { courseTreeInclude } from '../assignments/learner-activity';
 import { blockersOf, qualityChecks } from './quality-checks';
+import { EMBED_HOSTS, isAllowedEmbedUrl } from './embed-hosts';
 import { CreateCourseDto } from './dto/create-course.dto';
 import { UpdateCourseDto } from './dto/update-course.dto';
 import { CreateModuleDto } from './dto/create-module.dto';
@@ -247,8 +248,16 @@ export class CoursesService {
     return lesson;
   }
 
+  // An embed block shows a page from another site, so it only accepts addresses on the allow-list.
+  private assertEmbedAllowed(type: string, contentUrl: string | null | undefined) {
+    if (type === 'embed' && contentUrl && !isAllowedEmbedUrl(contentUrl)) {
+      throw apiError(HttpStatus.BAD_REQUEST, 'embed_host_not_allowed', `Embeds can only come from: ${EMBED_HOSTS.join(', ')}. Use https.`);
+    }
+  }
+
   async createBlock(ability: AppAbility, moduleId: string, lessonId: string, dto: CreateBlockDto) {
     await this.findLessonOrThrow(ability, moduleId, lessonId, 'update');
+    this.assertEmbedAllowed(dto.type, dto.contentUrl);
     return this.prisma.lessonBlock.create({
       data: {
         lessonId,
@@ -264,6 +273,7 @@ export class CoursesService {
     await this.findLessonOrThrow(ability, moduleId, lessonId, 'update');
     const block = await this.prisma.lessonBlock.findFirst({ where: { id: blockId, lessonId } });
     if (!block) throw new NotFoundException('Block not found');
+    this.assertEmbedAllowed(dto.type ?? block.type, dto.contentUrl ?? block.contentUrl);
     await this.markReviewed({ id: lessonId, moduleId });
 
     // Same reasoning as the old per-lesson version: an uploaded object left
@@ -319,10 +329,10 @@ export class CoursesService {
     await this.findLessonOrThrow(ability, moduleId, lessonId, 'update');
     const block = await this.prisma.lessonBlock.findFirst({ where: { id: blockId, lessonId } });
     if (!block) throw new NotFoundException('Block not found');
-    if (block.type !== 'image' && block.type !== 'video') {
-      throw new BadRequestException('Only image and video blocks accept uploaded content');
+    if (block.type !== 'image' && block.type !== 'video' && block.type !== 'audio') {
+      throw new BadRequestException('Only image, video and audio blocks accept uploaded content');
     }
-    const expectedPrefix = block.type === 'image' ? 'image/' : 'video/';
+    const expectedPrefix = `${block.type}/`;
     if (!file.mimetype.startsWith(expectedPrefix)) {
       throw new BadRequestException(`Expected a ${block.type} file`);
     }

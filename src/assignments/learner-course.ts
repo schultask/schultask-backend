@@ -63,6 +63,12 @@ function quizOf(lesson: LessonWithBlocks) {
   return null;
 }
 
+// The statement a learner confirms in an acknowledgement block ('' when the author left it empty).
+export function acknowledgementText(content: unknown): string {
+  const text = (content as { text?: unknown } | null)?.text;
+  return typeof text === 'string' ? text.trim() : '';
+}
+
 export function lessonKind(lesson: LessonWithBlocks): LessonKind {
   if (lesson.blocks.some((b) => b.type === 'quiz')) return 'quiz';
   if (lesson.blocks.some((b) => b.type === 'video')) return 'video';
@@ -175,8 +181,14 @@ export function completionBlocker(
     const lesson = module.lessons.find((l) => l.id === lessonId);
     if (lesson) {
       if (!previousDone) return { code: 'lesson_locked' };
+      // A quiz must be passed and an acknowledgement confirmed (both leave a BlockCompletion row).
       const open = lesson.blocks
-        .filter((b) => b.type === 'quiz' && isQuizContent(b.contentJson) && b.contentJson.questions.length > 0 && !doneBlocks.has(b.id))
+        .filter(
+          (b) =>
+            !doneBlocks.has(b.id) &&
+            ((b.type === 'quiz' && isQuizContent(b.contentJson) && b.contentJson.questions.length > 0) ||
+              (b.type === 'acknowledgement' && acknowledgementText(b.contentJson) !== '')),
+        )
         .map((b) => b.id);
       return open.length ? { code: 'blocks_incomplete', blockIds: open } : null;
     }

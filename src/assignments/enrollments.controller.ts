@@ -48,6 +48,12 @@ export class EnrollmentsController {
     await this.assignments.openLesson(user.id, id, lessonId);
   }
 
+  @Post('enrollments/:id/lessons/:lessonId/blocks/:blockId/acknowledge')
+  @HttpCode(204)
+  async acknowledge(@CurrentUser() user: CurrentUserPayload, @Param('id') id: string, @Param('lessonId') lessonId: string, @Param('blockId') blockId: string) {
+    await this.assignments.acknowledgeBlock(user.id, id, lessonId, blockId);
+  }
+
   // The course player's data source — course + modules + lessons, reached
   // only through the requester's own enrollment. See
   // AssignmentsService.findEnrollmentCourse for why this isn't just
