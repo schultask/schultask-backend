@@ -1,4 +1,4 @@
-import { lessonAsHtml, lessonBlocks, lessonText, type StructuredLesson } from './lesson-blocks';
+import { lessonAsHtml, lessonBlocks, lessonText, sentenceCase, type StructuredLesson } from './lesson-blocks';
 
 const lesson = (patch: Partial<StructuredLesson> = {}): StructuredLesson => ({
   goal: 'Spot a high-risk system.',
@@ -101,7 +101,8 @@ describe('lessonBlocks', () => {
     const images = blocks.filter((b) => b.type === 'image');
     expect(images).toHaveLength(2);
     const second = blocks.findIndex((b) => b === images[1]);
-    expect(blocks[second - 1].contentJson.heading).toBeDefined();
+    expect(blocks[second + 1].contentJson.heading).toBeDefined();
+    expect(images[1].contentJson.layout).toBe('right');
     expect((images[1].contentJson.placeholder as { ratio: string }).ratio).toBe('4:3');
   });
 
@@ -118,5 +119,11 @@ describe('lessonBlocks', () => {
     const empty = { options: [], correct: [], pairs: [], answers: [], explanation: 'Why.', topic: 'T' };
     const blocks = lessonBlocks(lesson({ practiceStory: 'Sam sees a blocked exit.', practice: [{ ...empty, type: 'single', prompt: 'What should Sam do?', options: ['A', 'B'], correct: [1] }] }));
     expect(blocks.find((b) => b.type === 'practice')?.contentJson.scenario).toBe('Sam sees a blocked exit.');
+  });
+
+  it('writes the key statement in sentence case', () => {
+    expect(sentenceCase('ACTIVE LISTENING IS KEY.')).toBe('Active listening is key.');
+    expect(sentenceCase('beware of public wi-fi.')).toBe('Beware of public wi-fi.');
+    expect(sentenceCase('Keep Wi-Fi OFF.')).toBe('Keep Wi-Fi OFF.');
   });
 });

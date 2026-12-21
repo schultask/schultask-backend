@@ -90,7 +90,7 @@ export const LESSON_INSTRUCTIONS =
   'example: a worked example with a short title and a plain text walk through of 3 to 5 sentences. ' +
   'selfCheck: one question the learner answers from memory, and the short correct answer. ' +
   'takeaways: three short points to remember. ' +
-  'images: one to three picture ideas that help this lesson, because a lesson with only text is hard to follow. position 0 is a wide banner at the top of the lesson (ratio 16:9). Position 1 to 3 puts the picture after that numbered part (use 4:3, 3:2 or 1:1). brief is one plain sentence on what the picture shows, with no text inside the picture and no real people. caption is one short line the learner reads. The author adds the real pictures later. ' +
+  'images: one to three picture ideas that help this lesson, because a lesson with only text is hard to follow. position 0 is a wide banner at the top of the lesson (ratio 16:9). Position 1 to 3 puts the picture beside that numbered part, so use a small picture (4:3 or 1:1). brief is one plain sentence on what the picture shows, with no text inside the picture and no real people. caption is one short line the learner reads. The author adds the real pictures later. ' +
   'practiceStory: two or three plain sentences about a named person at work who faces a choice, so the first practice question reads as what that person should do. Name the person. Do not give the answer away. ' +
   'practice: exactly two questions that check what the three parts taught, not the scenario or the example. ' + QUESTION_INSTRUCTIONS + ' ' +
   'explore: something the learner opens and clicks through, so the lesson is not only reading. Use kind accordion (3 to 5 items, each a title and a short plain text body, date empty) for categories, types, roles or myth versus fact. Use kind timeline (3 to 6 items, date is a step number or a time, with a title and a short body) for a process or a sequence in time. Use none (empty items) only when neither fits. ' +
@@ -99,6 +99,12 @@ export const LESSON_INSTRUCTIONS =
   'No filler, no repeated sentences, and nothing that is not in the source or the course topic. estimatedMinutes is the reading time.';
 
 // The blocks of one lesson, in the order the learner meets them.
+// The statement is shown in large type, so it must not arrive in capitals or start in lower case.
+export function sentenceCase(text: string): string {
+  const base = text.length > 3 && text === text.toUpperCase() && text !== text.toLowerCase() ? text.toLowerCase() : text;
+  return base.charAt(0).toUpperCase() + base.slice(1);
+}
+
 export function lessonBlocks(lesson: StructuredLesson): BlockDraft[] {
   const chunks = (Array.isArray(lesson.chunks) ? lesson.chunks : []).slice(0, 5).flatMap((chunk) => {
     const heading = str(chunk?.heading, 120);
@@ -112,18 +118,19 @@ export function lessonBlocks(lesson: StructuredLesson): BlockDraft[] {
   if (goal) blocks.push({ type: 'text', contentJson: { variant: 'callout', label: 'You will learn', body: goal } });
   const scenario = str(lesson.scenario, 700);
   if (scenario) blocks.push({ type: 'text', contentJson: { body: `<p>${escape(scenario)}</p>` } });
-  const statement = str(lesson.statement, 200);
+  const statement = sentenceCase(str(lesson.statement, 200));
   if (statement) blocks.push({ type: 'text', contentJson: { variant: 'statement', body: `<p>${escape(statement)}</p>` } });
   const pictures = (Array.isArray(lesson.images) ? lesson.images : []).slice(0, 3).flatMap((p) => {
     const brief = str(p?.brief, 300);
     const ratio = (PLACEHOLDER_RATIOS as readonly string[]).includes(String(p?.ratio)) ? String(p.ratio) : '16:9';
     const position = Number.isInteger(p?.position) ? Math.min(Math.max(p.position, 0), chunks.length) : 0;
-    return brief ? [{ position, block: { type: 'image' as const, contentJson: { placeholder: { ratio, brief }, ...(position === 0 ? { role: 'hero' } : {}), alt: brief, caption: str(p?.caption, 200), size: position === 0 ? 'full' : 'medium', align: 'center' } } }] : [];
+    return brief ? [{ position, block: { type: 'image' as const, contentJson: { placeholder: { ratio, brief }, ...(position === 0 ? { role: 'hero' } : { layout: position % 2 === 1 ? 'left' : 'right' }), alt: brief, caption: str(p?.caption, 200), size: position === 0 ? 'full' : 'medium', align: 'center' } } }] : [];
   });
   const picturesAt = (position: number) => pictures.filter((p) => p.position === position).map((p) => p.block);
   blocks.unshift(...picturesAt(0));
   chunks.forEach(({ heading, body }, i) => {
-    blocks.push({ type: 'text', contentJson: { heading, body: `<h3>${escape(heading)}</h3>${body}` } }, ...picturesAt(i + 1));
+    // A side picture comes first, so the lesson reads picture and text, then text and picture, in turn.
+    blocks.push(...picturesAt(i + 1), { type: 'text', contentJson: { heading, body: `<h3>${escape(heading)}</h3>${body}` } });
   });
 
   const steps = (Array.isArray(lesson.steps) ? lesson.steps : []).slice(0, 6).map((s) => ({ title: str(s?.title, 80), body: str(s?.body, 300) })).filter((s) => s.title && s.body);

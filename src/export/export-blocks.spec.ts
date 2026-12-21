@@ -70,4 +70,17 @@ describe('exportBlock', () => {
     expect(exportBlock(row('practice', { scenario: 'Sam must choose.', questions: [] }), [])).toMatchObject({ scenario: 'Sam must choose.' });
     expect(exportBlock(row('text', { variant: 'continue', label: 'Next' }), [])).toMatchObject({ variant: 'continue', label: 'Next' });
   });
+
+  it('gives every block its page and keeps the layout of a picture', () => {
+    const blocks = [
+      { ...row('text', { body: 'intro' }), id: 'a' },
+      { ...row('image', { layout: 'left' }, { contentKey: 'k' }), id: 'b' },
+      { ...row('text', { heading: 'Part', body: 'x' }), id: 'c' },
+      { ...row('text', { variant: 'continue' }), id: 'd' },
+      { ...row('text', { body: 'end' }), id: 'e' },
+    ];
+    const out = exportLessonBlocks(blocks, []);
+    expect(out.map((b) => b.page)).toEqual([0, 1, 1, -1, 2]);
+    expect(out[1]).toMatchObject({ layout: 'left' });
+  });
 });

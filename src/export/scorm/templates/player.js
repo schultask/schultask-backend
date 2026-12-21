@@ -277,24 +277,40 @@
   // rather than a single typed piece of content — this concatenates each
   // block's own rendering in order, same per-type markup the old
   // single-content renderLessonBody produced.
-  var revealed = {};
+  // Which page of each lesson the learner is on. It is kept while the course stays open.
+  var pageAt = {};
 
+  // A lesson is shown one page at a time, with arrows to go back and on. The export gave every block its page
+  // number, the same pages the app shows. A picture with a layout of left or right sits beside the text after it.
   function renderBlocks(lesson) {
-    var html = "";
-    // A Continue block splits the lesson into groups. Only the first group shows until the learner presses
-    // Continue, and each press opens the next group. How far they got is kept while the lesson stays open.
-    var group = 0;
-    var opened = revealed[lesson.id] || 0;
+    var pages = [];
     (lesson.blocks || []).forEach(function (block) {
-      var isContinue = block.type === "text" && block.variant === "continue";
-      html += '<div class="st-block' + (group > opened ? " st-gated" : "") + '" data-group="' + group + '"' + (group > opened ? " hidden" : "") + ">";
-      html += isContinue
-        ? (group < opened ? "" : '<button type="button" class="st-btn st-continue" data-opens="' + (group + 1) + '">' + escapeHtml(block.label || "Continue") + "</button>")
-        : renderBlock(lesson, block);
-      html += "</div>";
-      if (isContinue) group++;
+      if (block.page === undefined || block.page < 0) return;
+      (pages[block.page] = pages[block.page] || []).push(block);
     });
-    if (!html) html = '<p class="st-empty">No content.</p>';
+    pages = pages.filter(function (p) { return p && p.length; });
+    if (!pages.length) return '<p class="st-empty">No content.</p>';
+    var current = Math.min(pageAt[lesson.id] || 0, pages.length - 1);
+    var html = "";
+    pages.forEach(function (blocks, n) {
+      html += '<section class="st-page" data-page="' + n + '"' + (n === current ? "" : " hidden") + ">";
+      for (var i = 0; i < blocks.length; i++) {
+        var block = blocks[i];
+        var next = blocks[i + 1];
+        if (block.type === "image" && (block.layout === "left" || block.layout === "right") && next && next.type === "text") {
+          html += '<div class="st-block st-side st-side-' + block.layout + '"><div>' + renderBlock(lesson, block) + "</div><div>" + renderBlock(lesson, next) + "</div></div>";
+          i++;
+        } else {
+          html += '<div class="st-block">' + renderBlock(lesson, block) + "</div>";
+        }
+      }
+      html += "</section>";
+    });
+    if (pages.length > 1) {
+      html +=
+        '<div class="st-pager" data-pages="' + pages.length + '"><button type="button" class="st-btn st-secondary st-prev" aria-label="Previous step">\u2190 Back</button>' +
+        '<span class="st-step"></span><button type="button" class="st-btn st-next" aria-label="Next step">Next \u2192</button></div>';
+    }
     return html;
   }
 
@@ -650,18 +666,25 @@
     return html + "</div>";
   }
 
-  function wireContinue(lesson) {
-    Array.prototype.forEach.call(document.querySelectorAll(".st-continue"), function (button) {
-      button.addEventListener("click", function () {
-        var next = Number(button.getAttribute("data-opens"));
-        revealed[lesson.id] = Math.max(revealed[lesson.id] || 0, next);
-        button.parentNode.removeChild(button);
-        Array.prototype.forEach.call(document.querySelectorAll('.st-block[data-group="' + next + '"]'), function (el) {
-          el.removeAttribute("hidden");
-          el.className = el.className.replace(" st-gated", "");
-        });
+  function wirePager(lesson) {
+    var pager = document.querySelector(".st-pager");
+    if (!pager) return;
+    var total = Number(pager.getAttribute("data-pages"));
+    function show(n) {
+      n = Math.max(0, Math.min(total - 1, n));
+      pageAt[lesson.id] = n;
+      Array.prototype.forEach.call(document.querySelectorAll(".st-page"), function (el) {
+        if (Number(el.getAttribute("data-page")) === n) el.removeAttribute("hidden");
+        else el.setAttribute("hidden", "");
       });
-    });
+      pager.querySelector(".st-step").textContent = "Step " + (n + 1) + " of " + total;
+      pager.querySelector(".st-prev").disabled = n === 0;
+      pager.querySelector(".st-next").disabled = n === total - 1;
+      window.scrollTo(0, 0);
+    }
+    pager.querySelector(".st-prev").addEventListener("click", function () { show((pageAt[lesson.id] || 0) - 1); });
+    pager.querySelector(".st-next").addEventListener("click", function () { show((pageAt[lesson.id] || 0) + 1); });
+    show(Math.min(pageAt[lesson.id] || 0, total - 1));
   }
 
   function wirePractice(lesson) {
@@ -779,7 +802,7 @@
     if (lesson) {
       wireQuizzes(lesson);
       wirePractice(lesson);
-      wireContinue(lesson);
+      wirePager(lesson);
     }
     wireInteractions();
   }

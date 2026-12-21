@@ -281,5 +281,13 @@ body {
 .st-hero img { border-radius: 16px; }
 .st-scenario { background: #f4f1ff; border-left: 4px solid #6c63ff; border-radius: 10px; padding: 12px 16px; margin: 8px 0 14px; }
 .st-scenario p { margin: 4px 0 0; }
-.st-continue { display: block; margin: 8px auto; }
-.st-block[hidden] { display: none; }
+.st-page[hidden] { display: none; }
+.st-pager { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 20px 0 4px; }
+.st-step { color: #6b6f7a; font-size: 0.9rem; }
+.st-side { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 20px; align-items: center; }
+.st-side-right { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
+.st-side-right > div:first-child { order: 2; }
+.st-side .st-figure { width: 100% !important; margin: 0 !important; }
+.st-figure img { max-height: 320px; object-fit: contain; margin: 0 auto; }
+.st-hero img { max-height: 280px; object-fit: cover; width: 100%; }
+@media (max-width: 640px) { .st-side, .st-side-right { grid-template-columns: 1fr; } .st-side-right > div:first-child { order: 0; } }
