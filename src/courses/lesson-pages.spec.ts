@@ -5,9 +5,9 @@ const chunk = () => text({ heading: 'Part', body: '<p>x</p>' });
 const image = (layout?: string) => ({ type: 'image', contentJson: layout ? { layout } : {} });
 
 describe('lessonPages', () => {
-  it('keeps the opening together and starts a page at each headed part, practice, interactive and example', () => {
+  it('keeps the opening together and starts a page at the statement, each headed part, practice, interactive and example', () => {
     const blocks = [image(), text({ variant: 'callout' }), text({ body: 'intro' }), text({ variant: 'statement' }), chunk(), chunk(), { type: 'practice', contentJson: {} }, { type: 'interactive', contentJson: {} }, text({ variant: 'example' }), text({ variant: 'self_check' }), text({ body: 'key points' })];
-    expect(lessonPages(blocks)).toEqual([0, 0, 0, 0, 1, 2, 3, 4, 5, 5, 5]);
+    expect(lessonPages(blocks)).toEqual([0, 0, 0, 1, 2, 3, 4, 5, 6, 6, 6]);
   });
 
   it('treats a continue block as a break that belongs to no page', () => {

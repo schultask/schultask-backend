@@ -12,7 +12,7 @@ const json = (b: Row) => (b.contentJson && typeof b.contentJson === 'object' ? (
 const isPlainText = (b: Row) => b.type === 'text' && (json(b).variant === undefined || json(b).variant === 'paragraph');
 export const isContinueBlock = (b: Row) => b.type === 'text' && json(b).variant === 'continue';
 export const isSideImage = (b: Row) => b.type === 'image' && (json(b).layout === 'left' || json(b).layout === 'right');
-const startsPage = (b: Row) => json(b).pageStart === true || (isPlainText(b) && typeof json(b).heading === 'string' && json(b).heading !== '') || b.type === 'practice' || b.type === 'interactive' || (b.type === 'text' && json(b).variant === 'example');
+const startsPage = (b: Row) => json(b).pageStart === true || (isPlainText(b) && typeof json(b).heading === 'string' && json(b).heading !== '') || b.type === 'practice' || (b.type === 'text' && json(b).variant === 'statement') || b.type === 'interactive' || (b.type === 'text' && json(b).variant === 'example');
 
 // A lesson written as one long text block would be one page. Its html is cut at each heading, and a section that
 // is still long is cut again between paragraphs, so every piece is a short step. A piece after the first in a section

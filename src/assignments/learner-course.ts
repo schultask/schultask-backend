@@ -132,10 +132,12 @@ export function learnerProgress(
   let previousDone = true;
 
   course.modules.forEach((module, moduleIndex) => {
-    const locked = !previousDone;
     for (const lesson of module.lessons) {
       lessonIndex++;
+      // Lessons open one after the other: a lesson waits until every required lesson before it is done.
+      const locked = !previousDone;
       const done = completed.has(lesson.id);
+      if (lesson.required && !done) previousDone = false;
       if (!done && !locked && next.length === 0) next.push({ lesson, moduleIndex: moduleIndex + 1, lessonIndex });
       const quiz = quizOf(lesson);
       lessonMeta[lesson.id] = {
@@ -162,7 +164,6 @@ export function learnerProgress(
       lessonCount: module.lessons.length,
       completedLessonCount: module.lessons.filter((l) => completed.has(l.id)).length,
     });
-    previousDone = module.lessons.filter((l) => l.required).every((l) => completed.has(l.id));
   });
 
   const active = next[0] ?? null;
@@ -198,8 +199,11 @@ export function completionBlocker(
 ): { code: 'lesson_locked' } | { code: 'blocks_incomplete'; blockIds: string[] } | null {
   let previousDone = true;
   for (const module of course.modules) {
-    const lesson = module.lessons.find((l) => l.id === lessonId);
-    if (lesson) {
+    for (const lesson of module.lessons) {
+      if (lesson.id !== lessonId) {
+        if (lesson.required && !completed.has(lesson.id)) previousDone = false;
+        continue;
+      }
       if (!previousDone) return { code: 'lesson_locked' };
       // A quiz must be passed and an acknowledgement confirmed (both leave a BlockCompletion row).
       const open = lesson.blocks
@@ -212,7 +216,6 @@ export function completionBlocker(
         .map((b) => b.id);
       return open.length ? { code: 'blocks_incomplete', blockIds: open } : null;
     }
-    previousDone = module.lessons.filter((l) => l.required).every((l) => completed.has(l.id));
   }
   return null;
 }

@@ -1,4 +1,5 @@
 import {
+  learnerProgress,
   lessonMinSeconds,
   minimumTimeLeft, completionBlocker, CourseTree, enrollmentProgress, quizAccess, quizAttemptLimit, quizMaxAttempts } from './learner-course';
 
@@ -30,12 +31,21 @@ describe('completionBlocker', () => {
 
   // TS-FA2.1.7-1
   it('lets a quiz lesson be completed once the quiz block is passed', () => {
-    expect(completionBlocker(course, 'quiz', none, new Set(['b-quiz']))).toBeNull();
+    expect(completionBlocker(course, 'quiz', new Set(['reading']), new Set(['b-quiz']))).toBeNull();
   });
 
   // TS-FA2.1.7-2
   it('rejects a quiz lesson whose quiz is not passed, and names the block', () => {
-    expect(completionBlocker(course, 'quiz', none, none)).toEqual({ code: 'blocks_incomplete', blockIds: ['b-quiz'] });
+    expect(completionBlocker(course, 'quiz', new Set(['reading']), none)).toEqual({ code: 'blocks_incomplete', blockIds: ['b-quiz'] });
+  });
+
+  it('rejects a lesson while an earlier lesson of its own module is not done', () => {
+    expect(completionBlocker(course, 'quiz', none, new Set(['b-quiz']))).toEqual({ code: 'lesson_locked' });
+  });
+
+  it('does not make an optional lesson hold up the ones after it', () => {
+    const tree = { modules: [{ lessons: [lesson('skip', [], false), lesson('next', [block('b', 'text')])] }] } as unknown as CourseTree;
+    expect(completionBlocker(tree, 'next', none, none)).toBeNull();
   });
 
   it('rejects a lesson in a module that is still locked', () => {
@@ -157,5 +167,22 @@ describe('acknowledgement blocks (FA2.1.7 "acknowledged")', () => {
   it('does not block on an acknowledgement with no statement', () => {
     const empty = { modules: [{ id: 'm1', lessons: [lesson('l1', [block('ack', 'acknowledgement', { text: '  ' })])] }] } as unknown as CourseTree;
     expect(completionBlocker(empty, 'l1', new Set(), new Set())).toBeNull();
+  });
+});
+
+describe('learnerProgress order', () => {
+  const tree = {
+    modules: [
+      { id: 'm0', title: 'M0', lessons: [lesson('reading', [block('b1', 'text')]), lesson('quiz', [block('b2', 'text')])] },
+      { id: 'm1', title: 'M1', lessons: [lesson('later', [block('b3', 'text')])] },
+    ],
+  } as unknown as CourseTree;
+  const status = (completed: string[]) =>
+    Object.fromEntries(Object.entries(learnerProgress(tree, new Set(completed), true, new Map(), new Map()).lessonMeta).map(([id, m]) => [id, m.status]));
+
+  it('opens lessons one after the other, even inside one module', () => {
+    expect(status([])).toMatchObject({ reading: 'in_progress', quiz: 'locked', later: 'locked' });
+    expect(status(['reading'])).toMatchObject({ reading: 'completed', quiz: 'in_progress', later: 'locked' });
+    expect(status(['reading', 'quiz'])).toMatchObject({ quiz: 'completed', later: 'in_progress' });
   });
 });
