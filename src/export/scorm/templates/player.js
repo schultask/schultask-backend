@@ -170,7 +170,7 @@
     return html;
   }
 
-  // A lesson is now an ordered list of blocks (text/image/video/file/quiz)
+  // A lesson is an ordered list of blocks (text, image, video, audio, file, embed, acknowledgement, interactive, quiz)
   // rather than a single typed piece of content — this concatenates each
   // block's own rendering in order, same per-type markup the old
   // single-content renderLessonBody produced.
@@ -188,23 +188,131 @@
       case "text":
         return '<div class="st-body">' + sanitize(block.body) + "</div>";
       case "image":
-        return block.assetPath
-          ? '<img src="' + encodeURI(block.assetPath) + '" alt="' + escapeHtml(lesson.title) + '" />'
-          : '<p class="st-empty">No image attached.</p>';
+        return renderImage(lesson, block);
       case "video": {
         var src = block.assetPath ? encodeURI(block.assetPath) : block.contentUrl;
         return src
           ? '<video src="' + escapeHtml(src) + '" controls></video>'
           : '<p class="st-empty">No video attached.</p>';
       }
+      case "audio":
+        return block.assetPath
+          ? '<audio src="' + escapeHtml(encodeURI(block.assetPath)) + '" controls></audio>'
+          : '<p class="st-empty">No audio attached.</p>';
       case "file":
+      case "embed":
+        // Offline, a frame to another site may not load, so both open as a link.
         return block.contentUrl
-          ? '<a class="st-btn" href="' + escapeHtml(block.contentUrl) + '" target="_blank" rel="noopener">Open attachment</a>'
-          : '<p class="st-empty">No attachment linked.</p>';
+          ? '<a class="st-btn" href="' + escapeHtml(block.contentUrl) + '" target="_blank" rel="noopener">' + (block.type === "embed" ? "Open video" : "Open attachment") + "</a>"
+          : '<p class="st-empty">Nothing linked.</p>';
+      case "acknowledgement":
+        return renderAcknowledgement(lesson, block);
+      case "interactive":
+        return renderInteractive(block.content || {});
       case "quiz":
         return renderQuiz(lesson, block);
       default:
         return '<p class="st-empty">No content.</p>';
+    }
+  }
+
+  var IMAGE_WIDTH = { small: "33%", medium: "66%", full: "100%" };
+  var IMAGE_MARGIN = { left: "0 auto 0 0", center: "0 auto", right: "0 0 0 auto" };
+
+  // An image with its caption, and pins that open a tip when pressed. The pins and tips are plain
+  // buttons and text, wired in wireInteractions() without a re-render, so an open tip stays open.
+  function renderImage(lesson, block) {
+    if (!block.assetPath) return '<p class="st-empty">No image attached.</p>';
+    var html =
+      '<figure class="st-figure" style="width:' + (IMAGE_WIDTH[block.size] || "100%") + ";margin:" + (IMAGE_MARGIN[block.align] || "0 auto 0 0") + '">' +
+      '<div class="st-image-wrap"><img src="' + escapeHtml(encodeURI(block.assetPath)) + '" alt="' + escapeHtml(block.alt || lesson.title) + '" />';
+    (block.hotspots || []).forEach(function (h, i) {
+      html +=
+        '<button type="button" class="st-pin" style="left:' + Number(h.x) + "%;top:" + Number(h.y) + '%" aria-expanded="false" aria-label="' +
+        escapeHtml("Tip " + (i + 1) + ": " + h.title) + '" data-tip="tip-' + escapeHtml(block.id) + "-" + i + '">' + (i + 1) + "</button>";
+    });
+    html += "</div>";
+    (block.hotspots || []).forEach(function (h, i) {
+      html +=
+        '<div class="st-tip" id="tip-' + escapeHtml(block.id) + "-" + i + '" hidden><strong>' + escapeHtml(h.title) + "</strong><p>" + escapeHtml(h.body) + "</p></div>";
+    });
+    if (block.caption) html += "<figcaption>" + escapeHtml(block.caption) + "</figcaption>";
+    return html + "</figure>";
+  }
+
+  // Accordion, flashcards and timeline. All text is escaped, never HTML.
+  function renderInteractive(content) {
+    var html = "";
+    if (content.kind === "accordion") {
+      (content.items || []).forEach(function (item) {
+        html += '<details class="st-accordion"><summary>' + escapeHtml(item.title) + "</summary><p>" + escapeHtml(item.body) + "</p></details>";
+      });
+    } else if (content.kind === "flashcards") {
+      (content.cards || []).forEach(function (card) {
+        html +=
+          '<button type="button" class="st-flashcard" aria-pressed="false"><span class="st-front">' + escapeHtml(card.front) +
+          '</span><span class="st-back" hidden>' + escapeHtml(card.back) + "</span></button>";
+      });
+    } else if (content.kind === "timeline") {
+      html += '<ol class="st-timeline">';
+      (content.events || []).forEach(function (ev) {
+        html += "<li><time>" + escapeHtml(ev.date) + "</time><strong>" + escapeHtml(ev.title) + "</strong><p>" + escapeHtml(ev.body) + "</p></li>";
+      });
+      html += "</ol>";
+    }
+    return html || '<p class="st-empty">No content.</p>';
+  }
+
+  // Confirming is remembered per block, and the lesson cannot be completed before every statement
+  // in it is confirmed (the same rule as the in-app player).
+  function renderAcknowledgement(lesson, block) {
+    var state = completed[lesson.id];
+    var done = !!(state && state.acks && state.acks[block.id]);
+    return (
+      '<div class="st-ack"><p>' + escapeHtml(block.text) + "</p>" +
+      (done
+        ? '<p class="st-ack-done" role="status">Confirmed</p>'
+        : '<button type="button" class="st-btn st-ack-btn" data-block-id="' + escapeHtml(block.id) + '">I have read and understood this</button>') +
+      "</div>"
+    );
+  }
+
+  function confirmAcknowledgement(lessonId, blockId) {
+    var entry = completed[lessonId] || {};
+    entry.acks = entry.acks || {};
+    entry.acks[blockId] = true;
+    completed[lessonId] = entry;
+    saveProgress();
+    render();
+  }
+
+  // Pins, flashcards and acknowledgements need handlers after each render.
+  function wireInteractions() {
+    var pins = document.querySelectorAll(".st-pin");
+    for (var i = 0; i < pins.length; i++) {
+      pins[i].addEventListener("click", function (e) {
+        var pin = e.currentTarget;
+        var tip = document.getElementById(pin.getAttribute("data-tip"));
+        var open = pin.getAttribute("aria-expanded") === "true";
+        pin.setAttribute("aria-expanded", open ? "false" : "true");
+        if (tip) tip.hidden = open;
+      });
+    }
+    var cards = document.querySelectorAll(".st-flashcard");
+    for (var c = 0; c < cards.length; c++) {
+      cards[c].addEventListener("click", function (e) {
+        var card = e.currentTarget;
+        var turned = card.getAttribute("aria-pressed") === "true";
+        card.setAttribute("aria-pressed", turned ? "false" : "true");
+        card.querySelector(".st-front").hidden = !turned;
+        card.querySelector(".st-back").hidden = turned;
+      });
+    }
+    var acks = document.querySelectorAll(".st-ack-btn");
+    for (var a = 0; a < acks.length; a++) {
+      acks[a].addEventListener("click", function (e) {
+        confirmAcknowledgement(activeLessonId, e.currentTarget.getAttribute("data-block-id"));
+      });
     }
   }
 
@@ -317,6 +425,9 @@
     var allQuizzesAnswered = quizBlocks.every(function (b) {
       return lessonState && lessonState.blocks && lessonState.blocks[b.id];
     });
+    var allConfirmed = (lesson.blocks || []).every(function (b) {
+      return b.type !== "acknowledgement" || !b.text || !!(lessonState && lessonState.acks && lessonState.acks[b.id]);
+    });
 
     var html = "<h2>" + escapeHtml(lesson.title) + "</h2>";
     html += renderBlocks(lesson);
@@ -324,7 +435,7 @@
       '<p style="margin-top:20px"><button type="button" id="mark-complete" class="st-btn' +
       (isDone ? " st-secondary" : "") +
       '" ' +
-      (isDone || !allQuizzesAnswered ? "disabled" : "") +
+      (isDone || !allQuizzesAnswered || !allConfirmed ? "disabled" : "") +
       ">" +
       (isDone ? "Completed" : "Mark complete") +
       "</button></p>";
@@ -354,6 +465,7 @@
       return l.id === activeLessonId;
     })[0];
     if (lesson) wireQuizzes(lesson);
+    wireInteractions();
   }
 
   document.title = COURSE.title || "Course";

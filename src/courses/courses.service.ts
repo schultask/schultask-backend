@@ -19,6 +19,7 @@ import { UpdateLessonDto } from './dto/update-lesson.dto';
 import { CreateBlockDto } from './dto/create-block.dto';
 import { UpdateBlockDto } from './dto/update-block.dto';
 import { ReorderDto } from './dto/reorder.dto';
+import { blockContentProblem } from './block-content';
 
 type Actor = { id: string; orgId: string };
 export type CourseAction = 'read' | 'update' | 'delete' | 'publish';
@@ -255,9 +256,15 @@ export class CoursesService {
     }
   }
 
+  private assertContentValid(type: string, contentJson: unknown) {
+    const problem = blockContentProblem(type, contentJson);
+    if (problem) throw apiError(HttpStatus.BAD_REQUEST, 'block_content_invalid', problem);
+  }
+
   async createBlock(ability: AppAbility, moduleId: string, lessonId: string, dto: CreateBlockDto) {
     await this.findLessonOrThrow(ability, moduleId, lessonId, 'update');
     this.assertEmbedAllowed(dto.type, dto.contentUrl);
+    this.assertContentValid(dto.type, dto.contentJson);
     return this.prisma.lessonBlock.create({
       data: {
         lessonId,
@@ -274,6 +281,7 @@ export class CoursesService {
     const block = await this.prisma.lessonBlock.findFirst({ where: { id: blockId, lessonId } });
     if (!block) throw new NotFoundException('Block not found');
     this.assertEmbedAllowed(dto.type ?? block.type, dto.contentUrl ?? block.contentUrl);
+    this.assertContentValid(dto.type ?? block.type, dto.contentJson);
     await this.markReviewed({ id: lessonId, moduleId });
 
     // Same reasoning as the old per-lesson version: an uploaded object left

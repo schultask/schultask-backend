@@ -1,0 +1,31 @@
+import { exportBlock, ExportAsset } from './export-blocks';
+
+const row = (type: string, contentJson: unknown = null, extra: Partial<{ contentUrl: string; contentKey: string }> = {}) => ({
+  id: 'b1',
+  type,
+  contentUrl: extra.contentUrl ?? null,
+  contentKey: extra.contentKey ?? null,
+  contentJson,
+});
+
+describe('exportBlock', () => {
+  it('carries an image with its options, hotspots and file', () => {
+    const assets: ExportAsset[] = [];
+    const out = exportBlock(row('image', { alt: 'Map', caption: 'Fig 1', size: 'medium', align: 'center', hotspots: [{ id: 'h1', x: 5, y: 6, title: 'T', body: 'B' }] }, { contentKey: 'lessons/l1/blocks/b1/abc-map.png' }), assets);
+    expect(out).toMatchObject({ type: 'image', assetPath: 'assets/b1/abc-map.png', alt: 'Map', caption: 'Fig 1', hotspots: [{ id: 'h1' }] });
+    expect(assets).toEqual([{ key: 'lessons/l1/blocks/b1/abc-map.png', name: 'assets/b1/abc-map.png' }]);
+  });
+
+  it('carries audio files, acknowledgement text and interactive content', () => {
+    const assets: ExportAsset[] = [];
+    expect(exportBlock(row('audio', null, { contentKey: 'k/a.mp3' }), assets)).toMatchObject({ assetPath: 'assets/b1/a.mp3' });
+    expect(exportBlock(row('acknowledgement', { text: 'I agree' }), assets)).toMatchObject({ text: 'I agree' });
+    expect(exportBlock(row('interactive', { kind: 'accordion', items: [{ title: 'A', body: 'B' }] }), assets)).toMatchObject({ content: { kind: 'accordion' } });
+  });
+
+  it('links out for embeds and files, and survives empty content', () => {
+    expect(exportBlock(row('embed', null, { contentUrl: 'https://www.youtube.com/embed/x' }), [])).toMatchObject({ contentUrl: 'https://www.youtube.com/embed/x' });
+    expect(exportBlock(row('text', null), [])).toMatchObject({ body: '' });
+    expect(exportBlock(row('quiz', {}), [])).toMatchObject({ questions: [] });
+  });
+});

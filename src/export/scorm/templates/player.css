@@ -205,3 +205,38 @@ body {
     padding: 24px;
   }
 }
+
+/* Figures, hotspot pins and tips */
+.st-figure { margin: 0; }
+.st-figure figcaption { font-size: 0.85rem; color: #6b6f7a; margin-top: 6px; }
+.st-image-wrap { position: relative; }
+.st-image-wrap img { display: block; width: 100%; height: auto; }
+.st-pin {
+  position: absolute; transform: translate(-50%, -50%);
+  width: 28px; height: 28px; border-radius: 999px; border: 2px solid #fff;
+  background: #6d5ef5; color: #fff; font-weight: 700; font-size: 0.8rem; cursor: pointer;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35); animation: st-pulse 2s infinite;
+}
+.st-pin[aria-expanded="true"] { animation: none; background: #4b3fd6; }
+.st-pin:focus-visible, .st-flashcard:focus-visible, .st-accordion summary:focus-visible { outline: 3px solid #a89ff8; outline-offset: 2px; }
+@keyframes st-pulse { 0% { box-shadow: 0 0 0 0 rgba(109, 94, 245, 0.6); } 70% { box-shadow: 0 0 0 10px rgba(109, 94, 245, 0); } 100% { box-shadow: 0 0 0 0 rgba(109, 94, 245, 0); } }
+@media (prefers-reduced-motion: reduce) { .st-pin { animation: none; } }
+.st-tip { margin-top: 8px; padding: 10px 12px; background: #fff; border: 1px solid #e3e3e0; border-left: 4px solid #6d5ef5; border-radius: 8px; }
+.st-tip p { margin: 4px 0 0; }
+
+/* Accordion, flashcards, timeline, acknowledgement */
+.st-accordion { background: #fff; border: 1px solid #e3e3e0; border-radius: 8px; padding: 10px 14px; margin-bottom: 8px; }
+.st-accordion summary { cursor: pointer; font-weight: 600; }
+.st-accordion p { margin: 8px 0 0; color: #3b3f4a; }
+.st-flashcard {
+  display: block; width: 100%; min-height: 96px; margin-bottom: 8px; padding: 18px; text-align: center;
+  background: #fff; border: 1px solid #e3e3e0; border-radius: 12px; font: inherit; font-size: 1.05rem; cursor: pointer;
+}
+.st-flashcard[aria-pressed="true"] { background: #f1efff; border-color: #6d5ef5; }
+.st-timeline { list-style: none; margin: 0; padding: 0 0 0 18px; border-left: 3px solid #d9d6fb; }
+.st-timeline li { position: relative; margin-bottom: 16px; }
+.st-timeline li::before { content: ""; position: absolute; left: -26px; top: 4px; width: 11px; height: 11px; border-radius: 999px; background: #6d5ef5; }
+.st-timeline time { display: block; font-size: 0.8rem; color: #6b6f7a; }
+.st-timeline p { margin: 2px 0 0; color: #3b3f4a; }
+.st-ack { background: #fff; border: 1px solid #e3e3e0; border-radius: 12px; padding: 14px; }
+.st-ack-done { color: #1a7f4b; font-weight: 600; margin: 8px 0 0; }

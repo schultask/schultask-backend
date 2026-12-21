@@ -5,42 +5,16 @@ import { CoursesService } from '../courses/courses.service';
 import { StorageService } from '../storage/storage.service';
 import { AppAbility } from '../casl/casl-ability.factory';
 import { buildImsManifest } from './scorm/manifest';
+import { exportBlock, ExportAsset, ExportBlockRow } from './export-blocks';
 
 const TEMPLATES_DIR = path.join(__dirname, 'scorm', 'templates');
 const STATIC_TEMPLATE_FILES = ['index.html', 'player.js', 'player.css', 'scorm-api-wrapper.js', 'purify.min.js'];
 
-type BlockRow = {
-  id: string;
-  type: string;
-  contentUrl: string | null;
-  contentKey: string | null;
-  contentJson: unknown;
-};
-
 type LessonRow = {
   id: string;
   title: string;
-  blocks: BlockRow[];
+  blocks: ExportBlockRow[];
 };
-
-function textBody(contentJson: unknown): string {
-  if (contentJson && typeof contentJson === 'object' && 'body' in contentJson) {
-    const body = (contentJson as { body?: unknown }).body;
-    return typeof body === 'string' ? body : '';
-  }
-  return '';
-}
-
-function quizFields(contentJson: unknown): { questions: unknown[]; passingScorePct?: number } {
-  if (contentJson && typeof contentJson === 'object' && 'questions' in contentJson) {
-    const json = contentJson as { questions?: unknown; passingScorePct?: unknown };
-    return {
-      questions: Array.isArray(json.questions) ? json.questions : [],
-      passingScorePct: typeof json.passingScorePct === 'number' ? json.passingScorePct : undefined,
-    };
-  }
-  return { questions: [] };
-}
 
 @Injectable()
 export class ExportService {
@@ -56,8 +30,7 @@ export class ExportService {
   async buildScorm12Package(ability: AppAbility, courseId: string) {
     const course = await this.courses.findOne(ability, courseId);
 
-    const assetFiles: string[] = [];
-    const assetSources: { key: string; name: string }[] = [];
+    const assets: ExportAsset[] = [];
 
     const courseData = {
       id: course.id,
@@ -69,24 +42,7 @@ export class ExportService {
         lessons: (module.lessons as LessonRow[]).map((lesson) => ({
           id: lesson.id,
           title: lesson.title,
-          blocks: lesson.blocks.map((block) => {
-            const base = { id: block.id, type: block.type };
-
-            if (block.type === 'text') {
-              return { ...base, body: textBody(block.contentJson) };
-            }
-            if (block.type === 'quiz') {
-              return { ...base, ...quizFields(block.contentJson) };
-            }
-            if ((block.type === 'image' || block.type === 'video') && block.contentKey) {
-              const filename = block.contentKey.split('/').pop() ?? 'asset';
-              const assetPath = `assets/${block.id}/${filename}`;
-              assetFiles.push(assetPath);
-              assetSources.push({ key: block.contentKey, name: assetPath });
-              return { ...base, assetPath, contentUrl: block.contentUrl ?? undefined };
-            }
-            return { ...base, contentUrl: block.contentUrl ?? undefined };
-          }),
+          blocks: lesson.blocks.map((block) => exportBlock(block, assets)),
         })),
       })),
     };
@@ -97,9 +53,9 @@ export class ExportService {
       archive.file(path.join(TEMPLATES_DIR, file), { name: file });
     }
     archive.append(`window.COURSE_DATA = ${JSON.stringify(courseData)};\n`, { name: 'course-data.js' });
-    archive.append(buildImsManifest(course.id, course.title, assetFiles), { name: 'imsmanifest.xml' });
+    archive.append(buildImsManifest(course.id, course.title, assets.map((a) => a.name)), { name: 'imsmanifest.xml' });
 
-    for (const asset of assetSources) {
+    for (const asset of assets) {
       const stream = await this.storage.getObjectStream(asset.key);
       archive.append(stream, { name: asset.name });
     }

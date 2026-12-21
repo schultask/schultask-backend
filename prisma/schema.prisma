@@ -263,6 +263,8 @@ enum LessonContentType {
   audio
   embed
   acknowledgement
+  // Accordion, flashcards or timeline. contentJson: { kind, ... } (see courses/block-content.ts).
+  interactive
 }
 
 // A lesson is just an ordered title/container now — its actual content

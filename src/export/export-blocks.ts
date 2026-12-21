@@ -1,0 +1,57 @@
+// How each lesson block is written into the SCORM package's course-data.js. The offline player
+// (scorm/templates/player.js) reads exactly these fields. Files that must ship in the zip are
+// collected in `assets`, and the block points at them by their path inside the zip.
+
+export type ExportBlockRow = {
+  id: string;
+  type: string;
+  contentUrl: string | null;
+  contentKey: string | null;
+  contentJson: unknown;
+};
+export type ExportAsset = { key: string; name: string };
+
+const record = (value: unknown): Record<string, unknown> => (value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {});
+const text = (value: unknown) => (typeof value === 'string' ? value : '');
+
+function asset(block: ExportBlockRow, assets: ExportAsset[]): string | undefined {
+  if (!block.contentKey) return undefined;
+  const name = `assets/${block.id}/${block.contentKey.split('/').pop() ?? 'asset'}`;
+  assets.push({ key: block.contentKey, name });
+  return name;
+}
+
+export function exportBlock(block: ExportBlockRow, assets: ExportAsset[]): Record<string, unknown> {
+  const json = record(block.contentJson);
+  const base = { id: block.id, type: block.type };
+  switch (block.type) {
+    case 'text':
+      return { ...base, body: text(json.body) };
+    case 'quiz':
+      return {
+        ...base,
+        questions: Array.isArray(json.questions) ? json.questions : [],
+        passingScorePct: typeof json.passingScorePct === 'number' ? json.passingScorePct : undefined,
+      };
+    case 'image':
+      return {
+        ...base,
+        assetPath: asset(block, assets),
+        alt: text(json.alt),
+        caption: text(json.caption),
+        size: text(json.size),
+        align: text(json.align),
+        hotspots: Array.isArray(json.hotspots) ? json.hotspots : [],
+      };
+    case 'video':
+    case 'audio':
+      return { ...base, assetPath: asset(block, assets), contentUrl: block.contentUrl ?? undefined };
+    case 'acknowledgement':
+      return { ...base, text: text(json.text) };
+    case 'interactive':
+      return { ...base, content: json };
+    default:
+      // file and embed: a link out. The offline player shows it as a link, never inside a frame.
+      return { ...base, contentUrl: block.contentUrl ?? undefined };
+  }
+}
