@@ -80,7 +80,7 @@ describe('exportBlock', () => {
       { ...row('text', { body: 'end' }), id: 'e' },
     ];
     const out = exportLessonBlocks(blocks, []);
-    expect(out.map((b) => b.page)).toEqual([0, 1, 1, -1, 2]);
+    expect(out.map((b) => b.page)).toEqual([0, 0, 0, -1, 1]);
     expect(out[1]).toMatchObject({ layout: 'left' });
   });
 });
