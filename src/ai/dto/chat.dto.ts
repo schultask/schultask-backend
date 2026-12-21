@@ -1,5 +1,5 @@
 import { Type } from 'class-transformer';
-import { ArrayMaxSize, ArrayMinSize, IsArray, IsIn, IsString, MaxLength, MinLength, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsOptional, IsString, MaxLength, MinLength, ValidateNested } from 'class-validator';
 
 export class ChatMessageDto {
   @IsIn(['user', 'assistant'])
@@ -21,4 +21,9 @@ export class ChatDto {
   @ValidateNested({ each: true })
   @Type(() => ChatMessageDto)
   messages!: ChatMessageDto[];
+
+  // The expert switches web search on for this message. It also needs the company switch.
+  @IsOptional()
+  @IsBoolean()
+  webSearch?: boolean;
 }

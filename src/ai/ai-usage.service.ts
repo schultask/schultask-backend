@@ -2,7 +2,7 @@ import { HttpStatus, Injectable } from '@nestjs/common';
 import { apiError } from '../common/api-error';
 import { PrismaService } from '../prisma/prisma.service';
 
-export type AiUsageKind = 'draft' | 'chat' | 'suggest';
+export type AiUsageKind = 'draft' | 'chat' | 'suggest' | 'search';
 
 // First day (UTC) of the month `now` is in, and of the month after it.
 export function usageMonth(now = new Date()) {

@@ -111,6 +111,9 @@ export class CompanyService {
         processors: [
           { name: 'Schultask hosting', purpose: 'Application and database', region },
           { name: 'Email delivery', purpose: 'Assignment and reminder emails', region: 'EU' },
+          ...(this.config.get<string>('OPENSERP_URL')
+            ? [{ name: 'Web search (self-hosted)', purpose: 'AI chat searches the web when a company switches it on. Only the short search words leave our servers.', region }]
+            : []),
         ],
       },
       aiProvider: { name: mode === 'eu_hosted' ? 'EU-hosted AI service' : 'Development AI service', mode },
@@ -121,7 +124,13 @@ export class CompanyService {
     return {
       ...this.subprocessors(),
       retentionMonths: org.retentionMonths,
-      ai: { draftingEnabled: org.aiDraftingEnabled, uploadedDocumentsAllowed: org.aiUploadedDocumentsAllowed },
+      ai: {
+        draftingEnabled: org.aiDraftingEnabled,
+        uploadedDocumentsAllowed: org.aiUploadedDocumentsAllowed,
+        webSearchEnabled: org.aiWebSearchEnabled,
+        // False when the server has no search service set up: the switch then does nothing.
+        webSearchAvailable: Boolean(this.config.get<string>('OPENSERP_URL')),
+      },
       leaderboard: { enabled: org.leaderboardEnabled, policy: org.leaderboardPolicy },
       publicCertificateVerification: org.publicCertificateVerification,
       namedResultsForManagers: org.managersSeeNamedResults,
@@ -139,6 +148,7 @@ export class CompanyService {
         retentionMonths: dto.retentionMonths,
         aiDraftingEnabled: dto.ai?.draftingEnabled,
         aiUploadedDocumentsAllowed: dto.ai?.uploadedDocumentsAllowed,
+        aiWebSearchEnabled: dto.ai?.webSearchEnabled,
         leaderboardEnabled: dto.leaderboard?.enabled,
         leaderboardPolicy: dto.leaderboard?.policy,
         publicCertificateVerification: dto.publicCertificateVerification,

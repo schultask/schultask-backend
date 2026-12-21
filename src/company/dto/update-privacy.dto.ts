@@ -9,6 +9,10 @@ class AiDto {
   @IsOptional()
   @IsBoolean()
   uploadedDocumentsAllowed?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  webSearchEnabled?: boolean;
 }
 
 class LeaderboardDto {

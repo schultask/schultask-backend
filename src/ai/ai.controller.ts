@@ -18,6 +18,7 @@ import { GenerateOutlineJobData } from './ai-outline.processor';
 import { AiDraftService, DraftProgress } from './ai-draft.service';
 import { AiAttachmentsService, MAX_ATTACHMENT_BYTES } from './ai-attachments.service';
 import { LlmService } from './llm.service';
+import { ChatAgentService } from './agent/chat-agent.service';
 import { AiUsageService } from './ai-usage.service';
 
 type AbilityRequest = { ability: AppAbility };
@@ -33,6 +34,7 @@ export class AiController {
     private readonly drafts: AiDraftService,
     private readonly attachments: AiAttachmentsService,
     private readonly usage: AiUsageService,
+    private readonly chatAgent: ChatAgentService,
   ) {}
 
   // The company can switch AI drafting off (Data & privacy settings).
@@ -79,9 +81,30 @@ export class AiController {
   @CheckAbility('create', 'Course')
   async chat(@CurrentUser() user: CurrentUserPayload, @Body() dto: ChatDto) {
     await this.assertDraftingEnabled(user.orgId);
+    if (dto.webSearch && !(await this.webSearchAllowed(user.orgId))) {
+      throw apiError(403, 'web_search_off', 'Web search is switched off for this company.');
+    }
     await this.usage.consume(user.orgId, 'chat');
-    const reply = await this.llm.chat(dto.messages);
-    return { reply };
+    try {
+      if (!dto.webSearch) return { reply: await this.llm.chat(dto.messages), sources: [] };
+      return await this.chatAgent.reply(user.orgId, dto.messages);
+    } catch {
+      throw apiError(502, 'ai_unavailable', 'The AI service did not answer. Try again.');
+    }
+  }
+
+  // Web search needs the company switch (off by default) and a search service on the server.
+  private async webSearchAllowed(orgId: string) {
+    if (!this.chatAgent.webSearchAvailable) return false;
+    const org = await this.prisma.organization.findUniqueOrThrow({ where: { id: orgId }, select: { aiWebSearchEnabled: true } });
+    return org.aiWebSearchEnabled;
+  }
+
+  // What the chat page may offer, so it shows the web search switch only when it can work.
+  @Get('capabilities')
+  @CheckAbility('create', 'Course')
+  async capabilities(@CurrentUser() user: CurrentUserPayload) {
+    return { webSearch: await this.webSearchAllowed(user.orgId) };
   }
 
   // The size check lives in the service (it answers with a code); the

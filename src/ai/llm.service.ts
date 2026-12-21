@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import OpenAI from 'openai';
+import { ChatOpenAI } from '@langchain/openai';
 import { GenerateOutlineSectionDto } from './dto/generate-outline.dto';
 import { sanitizeLessonHtml } from './sanitize-html';
 
@@ -33,7 +34,7 @@ const SUGGEST_INSTRUCTION: Record<SuggestAction, string> = {
 };
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-const AUTHORING_SYSTEM_PROMPT =
+export const AUTHORING_SYSTEM_PROMPT =
   'You are an AI course-authoring interviewer for a corporate training platform. A subject-matter ' +
   "expert is describing a course they want built — ask short, focused questions about the learners' " +
   'audience, the goals, and the key topics/documents they want covered, one or two at a time, not a ' +
@@ -93,24 +94,37 @@ export class LlmService {
 
   constructor(private readonly config: ConfigService) {}
 
+  // The provider's endpoint, key and model: the same for the plain client and for the chat agent.
+  private providerConfig() {
+    const apiKey = this.config.get<string>('AI_API_KEY') || this.config.get<string>('OPENAI_API_KEY');
+    if (!apiKey) throw new Error('AI_API_KEY is not configured');
+    const baseURL = this.config.get<string>('AI_BASE_URL') || undefined;
+    // Without a base URL the client calls api.openai.com (US). That is
+    // fine for development only: production, and any deployment that tells
+    // customers its AI is EU-hosted, must name its endpoint (R2).
+    const euOnly = this.config.get<string>('NODE_ENV') === 'production' || this.config.get<string>('AI_PROVIDER_MODE') === 'eu_hosted';
+    if (!baseURL && euOnly) throw new Error('AI_BASE_URL is not configured (an EU-hosted AI endpoint is required)');
+    const model = this.config.get<string>('AI_MODEL') || this.config.get<string>('OPENAI_MODEL', 'gpt-4o-mini');
+    return { apiKey, baseURL, model };
+  }
+
   private getClient(): OpenAI {
     if (!this.client) {
-      const apiKey = this.config.get<string>('AI_API_KEY') || this.config.get<string>('OPENAI_API_KEY');
-      if (!apiKey) throw new Error('AI_API_KEY is not configured');
-      const baseURL = this.config.get<string>('AI_BASE_URL') || undefined;
-      // Without a base URL the client calls api.openai.com (US). That is
-      // fine for development only: production, and any deployment that tells
-      // customers its AI is EU-hosted, must name its endpoint (R2).
-      const euOnly = this.config.get<string>('NODE_ENV') === 'production' || this.config.get<string>('AI_PROVIDER_MODE') === 'eu_hosted';
-      if (!baseURL && euOnly) throw new Error('AI_BASE_URL is not configured (an EU-hosted AI endpoint is required)');
+      const { apiKey, baseURL } = this.providerConfig();
       this.client = new OpenAI({ apiKey, baseURL });
     }
     return this.client;
   }
 
+  // The same provider, as a LangChain model for the chat agent.
+  createChatModel(): ChatOpenAI {
+    const { apiKey, baseURL, model } = this.providerConfig();
+    return new ChatOpenAI({ apiKey, model, configuration: { baseURL } });
+  }
+
   // With AI_STUB=1 (never in production) every call returns canned content,
   // so the AI flows can be run without a provider key.
-  private get stubbed() {
+  get stubbed() {
     return this.config.get<string>('AI_STUB') === '1' && this.config.get<string>('NODE_ENV') !== 'production';
   }
 
@@ -123,7 +137,7 @@ export class LlmService {
   ): Promise<string> {
     const response = await this.getClient().chat.completions.create(
       {
-        model: this.config.get<string>('AI_MODEL') || this.config.get<string>('OPENAI_MODEL', 'gpt-4o-mini'),
+        model: this.providerConfig().model,
         messages,
         ...(json && { response_format: { type: 'json_schema' as const, json_schema: { name: json.name, strict: true, schema: json.schema } } }),
       },
