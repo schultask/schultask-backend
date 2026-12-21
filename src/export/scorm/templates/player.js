@@ -277,10 +277,22 @@
   // rather than a single typed piece of content — this concatenates each
   // block's own rendering in order, same per-type markup the old
   // single-content renderLessonBody produced.
+  var revealed = {};
+
   function renderBlocks(lesson) {
     var html = "";
+    // A Continue block splits the lesson into groups. Only the first group shows until the learner presses
+    // Continue, and each press opens the next group. How far they got is kept while the lesson stays open.
+    var group = 0;
+    var opened = revealed[lesson.id] || 0;
     (lesson.blocks || []).forEach(function (block) {
-      html += '<div class="st-block">' + renderBlock(lesson, block) + "</div>";
+      var isContinue = block.type === "text" && block.variant === "continue";
+      html += '<div class="st-block' + (group > opened ? " st-gated" : "") + '" data-group="' + group + '"' + (group > opened ? " hidden" : "") + ">";
+      html += isContinue
+        ? (group < opened ? "" : '<button type="button" class="st-btn st-continue" data-opens="' + (group + 1) + '">' + escapeHtml(block.label || "Continue") + "</button>")
+        : renderBlock(lesson, block);
+      html += "</div>";
+      if (isContinue) group++;
     });
     if (!html) html = '<p class="st-empty">No content.</p>';
     return html;
@@ -630,11 +642,26 @@
     var questions = (block.questions || []).filter(isGraded);
     if (questions.length === 0) return '<p class="st-empty">No practice questions.</p>';
     var html = '<div class="st-practice" data-block-id="' + escapeHtml(block.id) + '">';
+    if (block.scenario) html += '<div class="st-scenario"><strong>Scenario</strong><p>' + escapeHtml(block.scenario) + "</p></div>";
     questions.forEach(function (q, qi) {
       html += '<div class="st-quiz-question" data-question-id="' + escapeHtml(q.id) + '">' + renderQuestion(block, q, qi);
       html += '<button type="button" class="st-btn st-check">Check answer</button><div class="st-feedback" role="status"></div></div>';
     });
     return html + "</div>";
+  }
+
+  function wireContinue(lesson) {
+    Array.prototype.forEach.call(document.querySelectorAll(".st-continue"), function (button) {
+      button.addEventListener("click", function () {
+        var next = Number(button.getAttribute("data-opens"));
+        revealed[lesson.id] = Math.max(revealed[lesson.id] || 0, next);
+        button.parentNode.removeChild(button);
+        Array.prototype.forEach.call(document.querySelectorAll('.st-block[data-group="' + next + '"]'), function (el) {
+          el.removeAttribute("hidden");
+          el.className = el.className.replace(" st-gated", "");
+        });
+      });
+    });
   }
 
   function wirePractice(lesson) {
@@ -752,6 +779,7 @@
     if (lesson) {
       wireQuizzes(lesson);
       wirePractice(lesson);
+      wireContinue(lesson);
     }
     wireInteractions();
   }

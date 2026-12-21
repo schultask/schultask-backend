@@ -32,6 +32,12 @@ import {
   toIsoDate,
 } from './learner-course';
 
+// The story in front of a practice block is content, not an answer key, so learners get it.
+function practiceStory(json: unknown): { scenario?: string } {
+  const scenario = (json as { scenario?: unknown } | null)?.scenario;
+  return typeof scenario === 'string' ? { scenario } : {};
+}
+
 @Injectable()
 export class AssignmentsService {
   constructor(
@@ -306,6 +312,7 @@ export class AssignmentsService {
                 ...block,
                 contentJson: {
                   passingScorePct: block.contentJson.passingScorePct,
+                  ...(block.type === 'practice' ? practiceStory(block.contentJson) : {}),
                   questions: block.contentJson.questions.map(learnerQuestion),
                 },
               };

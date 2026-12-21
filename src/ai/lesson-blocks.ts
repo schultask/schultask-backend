@@ -11,6 +11,7 @@ export type StructuredLesson = {
   goal: string;
   scenario: string;
   statement?: string;
+  practiceStory?: string;
   steps?: { title: string; body: string }[];
   chunks: { heading: string; bodyHtml: string }[];
   example: { title: string; text: string };
@@ -38,6 +39,7 @@ export const LESSON_SCHEMA = {
     goal: { type: 'string' },
     scenario: { type: 'string' },
     statement: { type: 'string' },
+    practiceStory: { type: 'string' },
     steps: { type: 'array', items: { type: 'object', properties: { title: { type: 'string' }, body: { type: 'string' } }, required: ['title', 'body'], additionalProperties: false } },
     chunks: {
       type: 'array',
@@ -74,7 +76,7 @@ export const LESSON_SCHEMA = {
     },
     estimatedMinutes: { type: 'integer' },
   },
-  required: ['goal', 'scenario', 'statement', 'steps', 'chunks', 'example', 'selfCheck', 'takeaways', 'terms', 'images', 'practice', 'explore', 'estimatedMinutes'],
+  required: ['goal', 'scenario', 'statement', 'practiceStory', 'steps', 'chunks', 'example', 'selfCheck', 'takeaways', 'terms', 'images', 'practice', 'explore', 'estimatedMinutes'],
   additionalProperties: false,
 } as const;
 
@@ -82,13 +84,14 @@ export const LESSON_INSTRUCTIONS =
   'Write the lesson in this order. ' +
   'goal: one sentence that starts with what the learner can do afterwards. ' +
   'scenario: two or three plain sentences with a realistic workplace situation that shows why this matters (no HTML). ' +
-  'statement: the one idea to remember from this lesson, as one short sentence of at most 20 words. It is shown in large type. ' +
+  'statement: the one idea to remember from this lesson, as one short sentence of at most 20 words. It is shown in large type, so write it in normal sentence case, never in capitals. ' +
   'steps: three to six short steps only when the lesson teaches a procedure the learner follows in order, each with a title of a few words and one plain sentence. Otherwise an empty list. ' +
   'chunks: three small parts, each with a short heading that names one idea, and 50 to 90 words of HTML (use only p, ul, li, strong, em). Put the key terms in strong. Use a list when there are steps or items. ' +
   'example: a worked example with a short title and a plain text walk through of 3 to 5 sentences. ' +
   'selfCheck: one question the learner answers from memory, and the short correct answer. ' +
   'takeaways: three short points to remember. ' +
   'images: one to three picture ideas that help this lesson, because a lesson with only text is hard to follow. position 0 is a wide banner at the top of the lesson (ratio 16:9). Position 1 to 3 puts the picture after that numbered part (use 4:3, 3:2 or 1:1). brief is one plain sentence on what the picture shows, with no text inside the picture and no real people. caption is one short line the learner reads. The author adds the real pictures later. ' +
+  'practiceStory: two or three plain sentences about a named person at work who faces a choice, so the first practice question reads as what that person should do. Name the person. Do not give the answer away. ' +
   'practice: exactly two questions that check what the three parts taught, not the scenario or the example. ' + QUESTION_INSTRUCTIONS + ' ' +
   'explore: something the learner opens and clicks through, so the lesson is not only reading. Use kind accordion (3 to 5 items, each a title and a short plain text body, date empty) for categories, types, roles or myth versus fact. Use kind timeline (3 to 6 items, date is a step number or a time, with a title and a short body) for a process or a sequence in time. Use none (empty items) only when neither fits. ' +
   'terms: 3 to 6 term and meaning pairs only when the lesson introduces new vocabulary, otherwise an empty list. ' +
@@ -127,7 +130,8 @@ export function lessonBlocks(lesson: StructuredLesson): BlockDraft[] {
   if (steps.length >= 3) blocks.push({ type: 'text', contentJson: { variant: 'steps', items: steps } });
 
   const practice = toQuestions(lesson.practice, 3);
-  if (practice.length > 0) blocks.push({ type: 'practice', contentJson: { questions: practice } });
+  const story = str(lesson.practiceStory, 700);
+  if (practice.length > 0) blocks.push({ type: 'practice', contentJson: { ...(story ? { scenario: story } : {}), questions: practice } });
 
   const explore = lesson.explore;
   const entries = (Array.isArray(explore?.items) ? explore.items : []).slice(0, 8).map((i) => ({ title: str(i?.title, 200), body: str(i?.body, 1000), date: str(i?.date, 40) })).filter((i) => i.title && i.body);

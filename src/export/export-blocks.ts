@@ -55,6 +55,7 @@ export function exportBlock(block: ExportBlockRow, assets: ExportAsset[]): Recor
     case 'practice':
       return {
         ...base,
+        scenario: block.type === 'practice' ? text(json.scenario) || undefined : undefined,
         questions: Array.isArray(json.questions) ? json.questions : [],
         passingScorePct: typeof json.passingScorePct === 'number' ? json.passingScorePct : undefined,
       };

@@ -65,4 +65,9 @@ describe('exportBlock', () => {
     expect(exportBlock(row('text', { variant: 'steps', items: [{ title: 'A', body: 'a' }] }), [])).toMatchObject({ variant: 'steps', items: [{ title: 'A', body: 'a' }] });
     expect(exportBlock(row('image', { role: 'hero' }, { contentKey: 'k' }), [])).toMatchObject({ role: 'hero' });
   });
+
+  it('keeps the story of a practice block and the label of a continue block', () => {
+    expect(exportBlock(row('practice', { scenario: 'Sam must choose.', questions: [] }), [])).toMatchObject({ scenario: 'Sam must choose.' });
+    expect(exportBlock(row('text', { variant: 'continue', label: 'Next' }), [])).toMatchObject({ variant: 'continue', label: 'Next' });
+  });
 });

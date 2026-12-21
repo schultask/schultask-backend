@@ -113,4 +113,10 @@ describe('lessonBlocks', () => {
     expect(blocks.find((b) => b.contentJson.variant === 'steps')?.contentJson.items).toHaveLength(3);
     expect(lessonBlocks(lesson({ steps: three.slice(0, 2) })).some((b) => b.contentJson.variant === 'steps')).toBe(false);
   });
+
+  it('puts the story of a named person in front of the practice questions', () => {
+    const empty = { options: [], correct: [], pairs: [], answers: [], explanation: 'Why.', topic: 'T' };
+    const blocks = lessonBlocks(lesson({ practiceStory: 'Sam sees a blocked exit.', practice: [{ ...empty, type: 'single', prompt: 'What should Sam do?', options: ['A', 'B'], correct: [1] }] }));
+    expect(blocks.find((b) => b.type === 'practice')?.contentJson.scenario).toBe('Sam sees a blocked exit.');
+  });
 });

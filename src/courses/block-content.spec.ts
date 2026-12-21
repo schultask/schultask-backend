@@ -39,4 +39,10 @@ describe('blockContentProblem', () => {
     expect(isUnfilledPlaceholder({ type: 'image', contentKey: null, contentJson: { alt: 'a' } })).toBe(false);
     expect(isUnfilledPlaceholder({ type: 'text', contentKey: null, contentJson: json })).toBe(false);
   });
+
+  it('accepts a practice story that is text and refuses one that is not', () => {
+    expect(blockContentProblem('practice', { scenario: 'Sam must choose.', questions: [] })).toBeNull();
+    expect(blockContentProblem('practice', { scenario: 5, questions: [] })).not.toBeNull();
+    expect(blockContentProblem('practice', { scenario: 'x'.repeat(1001), questions: [] })).not.toBeNull();
+  });
 });

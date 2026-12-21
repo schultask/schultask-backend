@@ -279,3 +279,7 @@ body {
 .st-steps li:not(:last-child)::after { content: ""; position: absolute; left: 14px; top: 34px; bottom: 4px; width: 2px; background: #d9d9ee; }
 .st-steps p { margin: 2px 0 0; }
 .st-hero img { border-radius: 16px; }
+.st-scenario { background: #f4f1ff; border-left: 4px solid #6c63ff; border-radius: 10px; padding: 12px 16px; margin: 8px 0 14px; }
+.st-scenario p { margin: 4px 0 0; }
+.st-continue { display: block; margin: 8px auto; }
+.st-block[hidden] { display: none; }

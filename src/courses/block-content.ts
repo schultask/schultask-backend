@@ -52,7 +52,11 @@ export function hotspotsProblem(value: unknown): string | null {
 export function blockContentProblem(type: string, json: unknown): string | null {
   if (json === undefined || json === null) return null;
   if (type === 'interactive') return interactiveProblem(json);
-  if (type === 'practice') return isObject(json) && Array.isArray(json.questions) && json.questions.length <= MAX_ITEMS ? null : 'The practice questions are not valid.';
+  if (type === 'practice') {
+    if (!isObject(json) || !Array.isArray(json.questions) || json.questions.length > MAX_ITEMS) return 'The practice questions are not valid.';
+    // A short story before the questions, so the first one reads as a decision at work.
+    return json.scenario === undefined || isText(json.scenario, 1000) ? null : 'The practice story is not valid.';
+  }
   if (type === 'image' && isObject(json)) {
     if (json.placeholder !== undefined) return placeholderProblem(json.placeholder);
     if (json.hotspots !== undefined) return hotspotsProblem(json.hotspots);
