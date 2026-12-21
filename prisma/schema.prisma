@@ -54,6 +54,8 @@ model Organization {
   aiDraftingEnabled             Boolean            @default(true) @map("ai_drafting_enabled")
   aiUploadedDocumentsAllowed    Boolean            @default(true) @map("ai_uploaded_documents_allowed")
   aiWebSearchEnabled            Boolean            @default(false) @map("ai_web_search_enabled")
+  // Authors may search free pictures from the editor. Off by default, as it sends a search word to another service.
+  imageSearchEnabled            Boolean            @default(false) @map("image_search_enabled")
   aiGuardrails                  Json?              @map("ai_guardrails")
   // AI requests the company may start in a calendar month (FA1.2.9); null = no limit.
   aiMonthlyLimit                Int?               @default(500) @map("ai_monthly_limit")

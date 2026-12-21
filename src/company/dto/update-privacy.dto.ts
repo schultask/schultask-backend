@@ -34,6 +34,12 @@ class AiDto {
   guardrails?: GuardrailsDto;
 }
 
+class ImageSearchDto {
+  @IsOptional()
+  @IsBoolean()
+  enabled?: boolean;
+}
+
 class LeaderboardDto {
   @IsOptional()
   @IsBoolean()
@@ -55,6 +61,11 @@ export class UpdatePrivacyDto {
   @ValidateNested()
   @Type(() => AiDto)
   ai?: AiDto;
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => ImageSearchDto)
+  imageSearch?: ImageSearchDto;
 
   @IsOptional()
   @ValidateNested()

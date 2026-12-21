@@ -14,6 +14,7 @@ import { AssignmentsModule } from './assignments/assignments.module';
 import { EventsModule } from './events/events.module';
 import { AnalyticsModule } from './analytics/analytics.module';
 import { AiModule } from './ai/ai.module';
+import { ImagesModule } from './images/images.module';
 import { ExportModule } from './export/export.module';
 import { InvitesModule } from './invites/invites.module';
 import { CertificatesModule } from './certificates/certificates.module';
@@ -53,6 +54,7 @@ import { CatalogModule } from './catalog/catalog.module';
     EventsModule,
     AnalyticsModule,
     AiModule,
+    ImagesModule,
     ExportModule,
     InvitesModule,
     CertificatesModule,

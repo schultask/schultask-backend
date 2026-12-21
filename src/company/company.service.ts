@@ -133,6 +133,8 @@ export class CompanyService {
         // False when the server has no search service set up: the switch then does nothing.
         webSearchAvailable: Boolean(this.config.get<string>('OPENSERP_URL')),
       },
+      // False when the server has no picture service key: the switch then does nothing.
+      imageSearch: { enabled: org.imageSearchEnabled, available: Boolean(this.config.get<string>('PIXABAY_API_KEY')) },
       leaderboard: { enabled: org.leaderboardEnabled, policy: org.leaderboardPolicy },
       publicCertificateVerification: org.publicCertificateVerification,
       namedResultsForManagers: org.managersSeeNamedResults,
@@ -156,6 +158,7 @@ export class CompanyService {
         aiUploadedDocumentsAllowed: dto.ai?.uploadedDocumentsAllowed,
         aiWebSearchEnabled: dto.ai?.webSearchEnabled,
         aiGuardrails: guardrails,
+        imageSearchEnabled: dto.imageSearch?.enabled,
         leaderboardEnabled: dto.leaderboard?.enabled,
         leaderboardPolicy: dto.leaderboard?.policy,
         publicCertificateVerification: dto.publicCertificateVerification,
