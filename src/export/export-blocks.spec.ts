@@ -35,6 +35,11 @@ describe('exportBlock', () => {
     expect(exportBlock(row('interactive', { kind: 'accordion', items: [{ title: 'A', body: 'B' }] }), assets)).toMatchObject({ content: { kind: 'accordion' } });
   });
 
+  it('keeps the fields of text variants such as a self-check', () => {
+    expect(exportBlock(row('text', { variant: 'self_check', prompt: 'Q?', answer: 'A.' }), [])).toMatchObject({ variant: 'self_check', prompt: 'Q?', answer: 'A.' });
+    expect(exportBlock(row('text', { variant: 'callout', label: 'Note', body: 'Mind this' }), [])).toMatchObject({ variant: 'callout', label: 'Note', body: 'Mind this' });
+  });
+
   it('links out for embeds and files, and survives empty content', () => {
     expect(exportBlock(row('embed', null, { contentUrl: 'https://www.youtube.com/embed/x' }), [])).toMatchObject({ contentUrl: 'https://www.youtube.com/embed/x' });
     expect(exportBlock(row('text', null), [])).toMatchObject({ body: '' });

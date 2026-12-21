@@ -4,8 +4,9 @@ import OpenAI from 'openai';
 import { ChatOpenAI } from '@langchain/openai';
 import { GenerateOutlineSectionDto } from './dto/generate-outline.dto';
 import { sanitizeLessonHtml } from './sanitize-html';
+import { LESSON_INSTRUCTIONS, LESSON_SCHEMA, lessonBlocks, lessonText, type BlockDraft, type StructuredLesson } from './lesson-blocks';
 
-export type GeneratedLesson = { title: string; body: string };
+export type GeneratedLesson = { title: string; blocks: BlockDraft[]; estimatedMinutes: number };
 export type GeneratedModule = { title: string; lessons: GeneratedLesson[] };
 export type GeneratedOutline = { modules: GeneratedModule[] };
 export type ChatMessage = { role: 'user' | 'assistant'; content: string };
@@ -21,6 +22,8 @@ export type DraftContext = {
 };
 export type DraftOutline = { title: string; modules: { title: string; lessons: string[] }[] };
 export type WrittenLesson = { bodyHtml: string; estimatedMinutes: number };
+// A drafted lesson: its blocks in order, the reading time, and the text for writing the quiz from.
+export type DraftedLesson = { blocks: BlockDraft[]; estimatedMinutes: number; text: string };
 export type DraftQuestion = { prompt: string; options: string[]; correctIndex: number; explanation: string; topic: string };
 export type SuggestAction = 'shorten' | 'add_example' | 'simplify' | 'translate_de';
 
@@ -58,11 +61,8 @@ const OUTLINE_SCHEMA = {
             minItems: 1,
             items: {
               type: 'object',
-              properties: {
-                title: { type: 'string' },
-                body: { type: 'string' },
-              },
-              required: ['title', 'body'],
+              properties: { title: { type: 'string' }, ...LESSON_SCHEMA.properties },
+              required: ['title', ...LESSON_SCHEMA.required],
               additionalProperties: false,
             },
           },
@@ -164,13 +164,12 @@ export class LlmService {
       .filter(Boolean)
       .join('\n\n');
 
-    const outline = await this.completeJson<Partial<GeneratedOutline>>(
+    const outline = await this.completeJson<{ modules?: { title: string; lessons?: (StructuredLesson & { title: string })[] }[] }>(
       'course_outline',
       OUTLINE_SCHEMA,
       'You design corporate training course outlines. Given a course title and an ' +
         'optional overview, produce 3-6 modules, each with 2-5 short lessons. ' +
-        "Each lesson's body should be 2-4 paragraphs of clear, practical training " +
-        'content a learner can read directly — not a placeholder or summary. If the ' +
+        `Write every lesson in full, for adults who read it in a few minutes. ${LESSON_INSTRUCTIONS} If the ` +
         'user message lists specific modules (and lessons) to use, follow that structure ' +
         'closely: same number and order of modules, same titles where one is given (choose ' +
         'a fitting title only where none was given), and one generated lesson per listed ' +
@@ -178,7 +177,7 @@ export class LlmService {
         'just restate the brief.',
       userContent,
       undefined,
-      () => ({ modules: [{ title: 'Module 1', lessons: [{ title: 'Lesson 1.1', body: `About ${title}.` }] }] }),
+      () => ({ modules: [{ title: 'Module 1', lessons: [{ title: 'Lesson 1.1', goal: `Explain ${title}.`, scenario: '', chunks: [{ heading: 'Overview', bodyHtml: `<p>About ${title}.</p>` }], example: { title: '', text: '' }, selfCheck: { prompt: '', answer: '' }, takeaways: [], terms: [], estimatedMinutes: 3 }] }] }),
     );
     if (!Array.isArray(outline.modules) || outline.modules.length === 0) {
       throw new Error('The AI returned an outline with no modules');
@@ -189,7 +188,16 @@ export class LlmService {
       }
     }
 
-    return outline as GeneratedOutline;
+    return {
+      modules: outline.modules.map((module) => ({
+        title: module.title,
+        lessons: module.lessons!.map((lesson) => ({
+          title: lesson.title,
+          blocks: lessonBlocks(lesson),
+          estimatedMinutes: Math.min(Math.max(Math.round(lesson.estimatedMinutes) || 4, 1), 30),
+        })),
+      })),
+    };
   }
 
   // ── Course Studio drafting ──────────────────────────────────────────────
@@ -260,27 +268,29 @@ export class LlmService {
     return outline;
   }
 
-  async writeLesson(ctx: DraftContext, course: string, module: string, lesson: string, allTitles: string[], signal?: AbortSignal): Promise<WrittenLesson> {
-    const schema = {
-      type: 'object',
-      properties: { bodyHtml: { type: 'string' }, estimatedMinutes: { type: 'integer' } },
-      required: ['bodyHtml', 'estimatedMinutes'],
-      additionalProperties: false,
-    };
-    const written = await this.completeJson<WrittenLesson>(
+  async writeLesson(ctx: DraftContext, course: string, module: string, lesson: string, allTitles: string[], signal?: AbortSignal): Promise<DraftedLesson> {
+    const written = await this.completeJson<StructuredLesson>(
       'lesson',
-      schema,
-      `You write one lesson of a corporate training course. Use only these HTML tags: p, h3, ul, li, strong, em, blockquote. 150 to 300 words, clear and practical, no filler. estimatedMinutes is the reading time. Write in ${LANGUAGE_NAME[ctx.language]}.`,
+      LESSON_SCHEMA,
+      `You write one lesson of a corporate training course for adults who read it in a few minutes. ${LESSON_INSTRUCTIONS} Write in ${LANGUAGE_NAME[ctx.language]}.`,
       `${this.briefPrompt(ctx)}\n\nCourse: ${course}\nModule: ${module}\nWrite the lesson: ${lesson}\nOther lessons of the course (do not repeat them): ${allTitles.join('; ')}`,
       signal,
       () => {
         if (lesson.includes('FAIL')) throw new Error('stub lesson failure');
-        return { bodyHtml: `<p>${lesson}.</p><script>alert(1)</script>`, estimatedMinutes: 4 };
+        return {
+          goal: `Explain ${lesson}.`,
+          scenario: `A team meets ${lesson} at work.`,
+          chunks: [1, 2, 3].map((n) => ({ heading: `${lesson} part ${n}`, bodyHtml: `<p>About <strong>${lesson}</strong>.</p><script>alert(1)</script>` })),
+          example: { title: 'Example', text: `An example of ${lesson}.` },
+          selfCheck: { prompt: `What is ${lesson}?`, answer: `It is ${lesson}.` },
+          takeaways: ['One', 'Two', 'Three'],
+          terms: [],
+          estimatedMinutes: 4,
+        };
       },
     );
-    const bodyHtml = sanitizeLessonHtml(written.bodyHtml ?? '');
-    if (!bodyHtml) throw new Error('The AI returned an empty lesson');
-    return { bodyHtml, estimatedMinutes: Math.min(Math.max(Math.round(written.estimatedMinutes) || 4, 1), 30) };
+    const blocks = lessonBlocks(written);
+    return { blocks, text: lessonText(blocks), estimatedMinutes: Math.min(Math.max(Math.round(written.estimatedMinutes) || 4, 1), 30) };
   }
 
   async writeQuiz(ctx: DraftContext, course: string, lessonTexts: string[], questionCount: number, signal?: AbortSignal): Promise<DraftQuestion[]> {

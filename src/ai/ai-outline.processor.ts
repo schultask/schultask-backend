@@ -1,6 +1,7 @@
 import { NotFoundException } from '@nestjs/common';
 import { OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq';
 import { Job } from 'bullmq';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { LlmService } from './llm.service';
 import { AI_OUTLINE_QUEUE } from './ai.constants';
@@ -67,8 +68,9 @@ export class AiOutlineProcessor extends WorkerHost {
               create: module.lessons.map((lesson, lessonIndex) => ({
                 title: lesson.title,
                 sortOrder: lessonIndex,
+                durationMinutes: lesson.estimatedMinutes,
                 blocks: {
-                  create: [{ type: 'text', contentJson: { body: lesson.body }, sortOrder: 0 }],
+                  create: lesson.blocks.map((block, blockIndex) => ({ type: block.type, contentJson: block.contentJson as Prisma.InputJsonValue, sortOrder: blockIndex })),
                 },
               })),
             },

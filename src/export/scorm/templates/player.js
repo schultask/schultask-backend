@@ -289,7 +289,7 @@
   function renderBlock(lesson, block) {
     switch (block.type) {
       case "text":
-        return '<div class="st-body">' + sanitize(block.body) + "</div>";
+        return renderText(block);
       case "image":
         return renderImage(lesson, block);
       case "video": {
@@ -317,6 +317,29 @@
       default:
         return '<p class="st-empty">No content.</p>';
     }
+  }
+
+  // Text blocks come in a few looks. All of them are plain text except the plain paragraph, which is html.
+  function renderText(block) {
+    if (block.variant === "callout") {
+      return '<div class="st-callout"><strong>' + escapeHtml(block.label || "Remember") + "</strong> " + escapeHtml(block.body) + "</div>";
+    }
+    if (block.variant === "example") {
+      return '<div class="st-example"><strong>' + escapeHtml(block.title || "Example") + "</strong><p>" + escapeHtml(block.body) + "</p></div>";
+    }
+    if (block.variant === "self_check") {
+      return (
+        '<details class="st-selfcheck"><summary>Check yourself: ' + escapeHtml(block.prompt) + "</summary><p>" + escapeHtml(block.answer) + "</p></details>"
+      );
+    }
+    if (block.variant === "cards") {
+      var cards = '<ol class="st-cards">';
+      (block.items || []).forEach(function (item) {
+        cards += "<li><strong>" + escapeHtml(item.title) + "</strong><p>" + escapeHtml(item.body) + "</p></li>";
+      });
+      return cards + "</ol>";
+    }
+    return '<div class="st-body">' + sanitize(block.body) + "</div>";
   }
 
   var IMAGE_WIDTH = { small: "33%", medium: "66%", full: "100%" };

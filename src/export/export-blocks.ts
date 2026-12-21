@@ -38,7 +38,17 @@ export function exportBlock(block: ExportBlockRow, assets: ExportAsset[]): Recor
   const base = { id: block.id, type: block.type };
   switch (block.type) {
     case 'text':
-      return { ...base, body: text(json.body) };
+      // Callouts, examples, self-checks and numbered cards keep their own fields, the player draws each one.
+      return {
+        ...base,
+        body: text(json.body),
+        variant: text(json.variant) || undefined,
+        label: text(json.label) || undefined,
+        title: text(json.title) || undefined,
+        prompt: text(json.prompt) || undefined,
+        answer: text(json.answer) || undefined,
+        items: Array.isArray(json.items) ? json.items : undefined,
+      };
     case 'quiz':
       return {
         ...base,

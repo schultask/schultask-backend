@@ -1,0 +1,115 @@
+import { sanitizeLessonHtml } from './sanitize-html';
+
+// What the model writes for one lesson. The shape follows how people learn, not how a page reads:
+// a goal first, a short scene, small chunks with one idea each, a worked example, a question to
+// answer from memory, and the points to keep (Gagné's events, Merrill's first principles, and
+// Mayer's segmenting and signaling). Each part becomes its own block, so the player can show every
+// part in its own style and the "On this page" list can jump between them.
+export type StructuredLesson = {
+  goal: string;
+  scenario: string;
+  chunks: { heading: string; bodyHtml: string }[];
+  example: { title: string; text: string };
+  selfCheck: { prompt: string; answer: string };
+  takeaways: string[];
+  terms: { front: string; back: string }[];
+  estimatedMinutes: number;
+};
+
+export type BlockDraft = { type: 'text' | 'interactive'; contentJson: Record<string, unknown> };
+
+// Models sometimes write Markdown even when told not to. Plain fields lose the marks, html fields turn **bold** into <strong>.
+const unmark = (text: string) => text.replace(/\*\*([^*\n]+)\*\*/g, '$1').replace(/__([^_\n]+)__/g, '$1').replace(/^#{1,6}\s+/gm, '');
+const markdownToHtml = (html: string) => html.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>').replace(/^#{1,6}\s+/gm, '');
+const str = (value: unknown, max: number) => (typeof value === 'string' ? unmark(plain(value)).slice(0, max) : '');
+const plain = (html: string) => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+const escape = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+export const LESSON_SCHEMA = {
+  type: 'object',
+  properties: {
+    goal: { type: 'string' },
+    scenario: { type: 'string' },
+    chunks: {
+      type: 'array',
+      items: { type: 'object', properties: { heading: { type: 'string' }, bodyHtml: { type: 'string' } }, required: ['heading', 'bodyHtml'], additionalProperties: false },
+    },
+    example: { type: 'object', properties: { title: { type: 'string' }, text: { type: 'string' } }, required: ['title', 'text'], additionalProperties: false },
+    selfCheck: { type: 'object', properties: { prompt: { type: 'string' }, answer: { type: 'string' } }, required: ['prompt', 'answer'], additionalProperties: false },
+    takeaways: { type: 'array', items: { type: 'string' } },
+    terms: {
+      type: 'array',
+      items: { type: 'object', properties: { front: { type: 'string' }, back: { type: 'string' } }, required: ['front', 'back'], additionalProperties: false },
+    },
+    estimatedMinutes: { type: 'integer' },
+  },
+  required: ['goal', 'scenario', 'chunks', 'example', 'selfCheck', 'takeaways', 'terms', 'estimatedMinutes'],
+  additionalProperties: false,
+} as const;
+
+export const LESSON_INSTRUCTIONS =
+  'Write the lesson in this order. ' +
+  'goal: one sentence that starts with what the learner can do afterwards. ' +
+  'scenario: two or three plain sentences with a realistic workplace situation that shows why this matters (no HTML). ' +
+  'chunks: three small parts, each with a short heading that names one idea, and 50 to 90 words of HTML (use only p, ul, li, strong, em). Put the key terms in strong. Use a list when there are steps or items. ' +
+  'example: a worked example with a short title and a plain text walk through of 3 to 5 sentences. ' +
+  'selfCheck: one question the learner answers from memory, and the short correct answer. ' +
+  'takeaways: three short points to remember. ' +
+  'terms: 3 to 6 term and meaning pairs only when the lesson introduces new vocabulary, otherwise an empty list. ' +
+  'Do not use Markdown anywhere, no asterisks and no # signs. Plain text fields hold plain text only. ' +
+  'No filler, no repeated sentences, and nothing that is not in the source or the course topic. estimatedMinutes is the reading time.';
+
+// The blocks of one lesson, in the order the learner meets them.
+export function lessonBlocks(lesson: StructuredLesson): BlockDraft[] {
+  const chunks = (Array.isArray(lesson.chunks) ? lesson.chunks : []).slice(0, 5).flatMap((chunk) => {
+    const heading = str(chunk?.heading, 120);
+    const body = sanitizeLessonHtml(markdownToHtml(typeof chunk?.bodyHtml === 'string' ? chunk.bodyHtml : ''));
+    return heading && body ? [{ heading, body }] : [];
+  });
+  if (chunks.length === 0) throw new Error('The AI returned an empty lesson');
+
+  const blocks: BlockDraft[] = [];
+  const goal = str(lesson.goal, 300);
+  if (goal) blocks.push({ type: 'text', contentJson: { variant: 'callout', label: 'You will learn', body: goal } });
+  const scenario = str(lesson.scenario, 700);
+  if (scenario) blocks.push({ type: 'text', contentJson: { body: `<p>${escape(scenario)}</p>` } });
+  for (const { heading, body } of chunks) blocks.push({ type: 'text', contentJson: { heading, body: `<h3>${escape(heading)}</h3>${body}` } });
+
+  const example = { title: str(lesson.example?.title, 120), text: str(lesson.example?.text, 1200) };
+  if (example.text) blocks.push({ type: 'text', contentJson: { variant: 'example', title: example.title || 'Example', body: example.text } });
+
+  const cards = (Array.isArray(lesson.terms) ? lesson.terms : []).slice(0, 8).flatMap((t) => {
+    const front = str(t?.front, 200);
+    const back = str(t?.back, 600);
+    return front && back ? [{ front, back }] : [];
+  });
+  if (cards.length >= 2) blocks.push({ type: 'interactive', contentJson: { kind: 'flashcards', cards } });
+
+  const check = { prompt: str(lesson.selfCheck?.prompt, 500), answer: str(lesson.selfCheck?.answer, 800) };
+  if (check.prompt && check.answer) blocks.push({ type: 'text', contentJson: { variant: 'self_check', heading: 'Check yourself', ...check } });
+
+  const points = (Array.isArray(lesson.takeaways) ? lesson.takeaways : []).slice(0, 5).map((t) => str(t, 250)).filter(Boolean);
+  if (points.length > 0) {
+    blocks.push({ type: 'text', contentJson: { heading: 'Key points', body: `<h3>Key points</h3><ul>${points.map((p) => `<li>${escape(p)}</li>`).join('')}</ul>` } });
+  }
+  return blocks;
+}
+
+// The lesson as plain text, for the final quiz to be written from.
+export function lessonText(blocks: BlockDraft[]): string {
+  return blocks.map((b) => (b.type === 'text' ? plain(String(b.contentJson.body ?? '') + ' ' + String(b.contentJson.prompt ?? '') + ' ' + String(b.contentJson.answer ?? '')) : '')).filter(Boolean).join(' ');
+}
+
+// The same lesson as one HTML body, for the editor's "write this lesson" action that fills a single text block.
+export function lessonAsHtml(blocks: BlockDraft[]): string {
+  return blocks
+    .flatMap((b) => {
+      if (b.type !== 'text') return [];
+      const json = b.contentJson as Record<string, string>;
+      if (json.variant === 'callout') return [`<blockquote><strong>${escape(json.label ?? '')}</strong> ${escape(json.body ?? '')}</blockquote>`];
+      if (json.variant === 'example') return [`<h3>${escape(json.title ?? 'Example')}</h3><p>${escape(json.body ?? '')}</p>`];
+      if (json.variant === 'self_check') return [`<h3>${escape(json.heading ?? 'Check yourself')}</h3><p>${escape(json.prompt ?? '')}</p><p><em>${escape(json.answer ?? '')}</em></p>`];
+      return [json.body ?? ''];
+    })
+    .join('');
+}

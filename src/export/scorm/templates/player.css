@@ -250,3 +250,14 @@ body {
 .st-marker { position: absolute; width: 18px; height: 18px; border: 3px solid #fff; border-radius: 999px; background: #e5484d; transform: translate(-50%, -50%); box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4); pointer-events: none; }
 .st-essay { width: 100%; font: inherit; padding: 8px; border: 1px solid #c9c9c5; border-radius: 6px; }
 .st-hint { font-size: 0.85rem; color: #6b6f7a; margin: 4px 0; }
+
+/* Text variants and headings inside lessons */
+.st-body h3, .st-body h4 { font-size: 1.05rem; margin: 1.2em 0 0.3em; }
+.st-body ul, .st-body ol { padding-left: 1.4em; }
+.st-callout { background: #fff4e5; border: 1px solid #f0cf9e; color: #7a4a00; border-radius: 10px; padding: 10px 14px; margin: 8px 0; }
+.st-example { background: #fff; border: 1px solid #e3e3e0; border-radius: 10px; padding: 10px 14px; margin: 8px 0; }
+.st-example p { margin: 4px 0 0; }
+.st-selfcheck { background: #f1efff; border-radius: 10px; padding: 10px 14px; margin: 8px 0; }
+.st-selfcheck summary { cursor: pointer; font-weight: 600; }
+.st-selfcheck p { margin: 8px 0 0; }
+.st-cards { padding-left: 1.4em; }

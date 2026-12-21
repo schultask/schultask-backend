@@ -18,7 +18,7 @@ import { GenerateOutlineJobData } from './ai-outline.processor';
 import { AiDraftService, DraftProgress } from './ai-draft.service';
 import { AiAttachmentsService, MAX_ATTACHMENT_BYTES } from './ai-attachments.service';
 import { LlmService } from './llm.service';
-import { ChatAgentService } from './agent/chat-agent.service';
+import { lessonAsHtml } from './lesson-blocks';import { ChatAgentService } from './agent/chat-agent.service';
 import { AiUsageService } from './ai-usage.service';
 import type { Response } from 'express';
 
@@ -178,7 +178,7 @@ export class AiController {
     const titles = course.modules.flatMap((m) => m.lessons.map((l) => l.title));
     try {
       const written = await this.llm.writeLesson({ brief: course.description ?? course.title, audience: 'employees', language, tone: 'neutral', sourceText: '' }, course.title, lesson.module.title, lesson.title, titles);
-      return { action: 'write', proposedBodyHtml: written.bodyHtml, estimatedMinutes: written.estimatedMinutes };
+      return { action: 'write', proposedBodyHtml: lessonAsHtml(written.blocks), estimatedMinutes: written.estimatedMinutes };
     } catch {
       throw apiError(502, 'ai_unavailable', 'The AI service did not answer. Try again.');
     }

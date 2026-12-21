@@ -1,0 +1,68 @@
+import { lessonAsHtml, lessonBlocks, lessonText, type StructuredLesson } from './lesson-blocks';
+
+const lesson = (patch: Partial<StructuredLesson> = {}): StructuredLesson => ({
+  goal: 'Spot a high-risk system.',
+  scenario: 'A team buys a CV screening tool.',
+  chunks: [
+    { heading: 'What is high risk', bodyHtml: '<p>Systems that <strong>decide</strong> about people.</p><script>alert(1)</script>' },
+    { heading: 'Why it matters', bodyHtml: '<ul><li>Fines</li></ul>' },
+  ],
+  example: { title: 'CV tool', text: 'The tool ranks applicants, so it is high risk.' },
+  selfCheck: { prompt: 'Is a spam filter high risk?', answer: 'No.' },
+  takeaways: ['Check the use', 'Document it'],
+  terms: [{ front: 'High risk', back: 'Needs strict duties' }, { front: 'Provider', back: 'Builds the system' }],
+  estimatedMinutes: 5,
+  ...patch,
+});
+
+describe('lessonBlocks', () => {
+  it('writes the parts in learning order as separate blocks', () => {
+    const blocks = lessonBlocks(lesson());
+    const kinds = blocks.map((b) => String(b.contentJson.variant ?? b.contentJson.kind ?? (b.contentJson.heading ? 'chunk' : 'text')));
+    expect(kinds).toEqual(['callout', 'text', 'chunk', 'chunk', 'example', 'flashcards', 'self_check', 'chunk']);
+    expect(blocks[5].type).toBe('interactive');
+  });
+
+  it('gives every chunk a heading for the "On this page" list and strips unsafe html', () => {
+    const chunk = lessonBlocks(lesson())[2].contentJson as { heading: string; body: string };
+    expect(chunk.heading).toBe('What is high risk');
+    expect(chunk.body).toContain('<h3>What is high risk</h3>');
+    expect(chunk.body).not.toContain('script');
+    expect(chunk.body).toContain('<strong>decide</strong>');
+  });
+
+  it('keeps flashcards only when there are at least two usable terms', () => {
+    expect(lessonBlocks(lesson({ terms: [] })).some((b) => b.type === 'interactive')).toBe(false);
+    expect(lessonBlocks(lesson({ terms: [{ front: 'One', back: 'Only' }] })).some((b) => b.type === 'interactive')).toBe(false);
+  });
+
+  it('leaves out empty optional parts but refuses a lesson with no chunks', () => {
+    const slim = lessonBlocks(lesson({ goal: '', scenario: '', example: { title: '', text: '' }, selfCheck: { prompt: '', answer: '' }, takeaways: [], terms: [] }));
+    expect(slim).toHaveLength(2);
+    expect(() => lessonBlocks(lesson({ chunks: [] }))).toThrow('empty lesson');
+    expect(() => lessonBlocks(lesson({ chunks: [{ heading: '', bodyHtml: '<p>x</p>' }] }))).toThrow('empty lesson');
+  });
+
+  it('escapes text that is shown as html and survives malformed model output', () => {
+    const blocks = lessonBlocks(lesson({ takeaways: ['Use <b>care</b> & check'] }));
+    expect(JSON.stringify(blocks.at(-1))).toContain('Use care &amp; check');
+    expect(() => lessonBlocks({ chunks: [{ heading: 'A', bodyHtml: '<p>b</p>' }] } as unknown as StructuredLesson)).not.toThrow();
+  });
+
+  it('removes Markdown marks the model wrote anyway', () => {
+    const blocks = lessonBlocks(lesson({ goal: 'Spot a **high-risk** system.', chunks: [{ heading: 'A', bodyHtml: '<p>The **EU AI Act** applies.</p>' }], selfCheck: { prompt: 'What is **risk**?', answer: 'Harm.' } }));
+    const text = JSON.stringify(blocks);
+    expect(text).not.toContain('**');
+    expect(text).toContain('<strong>EU AI Act</strong>');
+    expect(text).toContain('Spot a high-risk system.');
+  });
+
+  it('yields plain text for the quiz and one html body for the single block action', () => {
+    const blocks = lessonBlocks(lesson());
+    expect(lessonText(blocks)).toContain('Systems that decide about people');
+    expect(lessonText(blocks)).not.toContain('<');
+    const html = lessonAsHtml(blocks);
+    expect(html).toContain('<h3>CV tool</h3>');
+    expect(html).toContain('Check yourself');
+  });
+});

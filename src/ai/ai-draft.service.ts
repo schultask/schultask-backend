@@ -9,6 +9,7 @@ import { qualityChecks } from '../courses/quality-checks';
 import { AI_OUTLINE_QUEUE } from './ai.constants';
 import { AiDraftDto } from './dto/ai-draft.dto';
 import { DraftContext, LlmService } from './llm.service';
+import type { BlockDraft } from './lesson-blocks';
 import { AiUsageService } from './ai-usage.service';
 
 export const MIN_BRIEF_CHARS = 15;
@@ -149,8 +150,8 @@ export class AiDraftService {
           await publish();
           try {
             const written = await this.llm.writeLesson(full, drafted.title, module.title, lesson.title, titles, signal);
-            await this.saveLesson(lesson.lessonId!, written.bodyHtml, written.estimatedMinutes);
-            texts.push(`${lesson.title}\n${written.bodyHtml.replace(/<[^>]+>/g, ' ')}`);
+            await this.saveLesson(lesson.lessonId!, written.blocks, written.estimatedMinutes);
+            texts.push(`${lesson.title}\n${written.text}`);
             lesson.state = 'ready';
           } catch (err) {
             this.throwIfCancelled(signal);
@@ -249,9 +250,11 @@ export class AiDraftService {
     return course.modules;
   }
 
-  private async saveLesson(lessonId: string, bodyHtml: string, minutes: number) {
+  // The drafted lesson replaces the empty placeholder block the outline step created.
+  private async saveLesson(lessonId: string, blocks: BlockDraft[], minutes: number) {
     await this.prisma.$transaction([
-      this.prisma.lessonBlock.updateMany({ where: { lessonId, type: 'text' }, data: { contentJson: { body: bodyHtml } } }),
+      this.prisma.lessonBlock.deleteMany({ where: { lessonId } }),
+      this.prisma.lessonBlock.createMany({ data: blocks.map((block, sortOrder) => ({ lessonId, type: block.type, contentJson: block.contentJson as Prisma.InputJsonValue, sortOrder })) }),
       this.prisma.lesson.update({ where: { id: lessonId }, data: { aiWritten: true, durationMinutes: minutes } }),
     ]);
   }
