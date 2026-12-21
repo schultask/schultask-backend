@@ -48,6 +48,13 @@ export class AnalyticsController {
     return this.analytics.questionStats(req.ability, id, await this.named.canSee(user.id, user.orgId));
   }
 
+  // What learners wrote or chose in survey and essay questions.
+  @Get('course/:id/responses')
+  @CheckAbility('view_org', 'Analytics')
+  async responses(@Req() req: AbilityRequest, @CurrentUser() user: CurrentUserPayload, @Param('id') id: string) {
+    return this.analytics.responses(req.ability, id, await this.named.canSee(user.id, user.orgId));
+  }
+
   // Powers the admin dashboard's "Needs attention" list — real overdue
   // assignments, not a gamification feature. See AnalyticsService.needsAttention.
   @Get('needs-attention')

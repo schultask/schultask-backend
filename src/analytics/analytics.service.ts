@@ -81,6 +81,50 @@ export class AnalyticsService {
     }));
   }
 
+  // What learners answered to the questions that have no right answer: how many chose each option of a survey,
+  // and the text of each essay. Only each learner's latest attempt counts. Without named results a question shows
+  // nothing until enough people answered, and no names are given (FA3.2.5).
+  async responses(ability: AppAbility, courseId: string, namedResults: boolean) {
+    await this.courses.findCourseOrThrow(ability, courseId, 'read');
+    const blocks = await this.prisma.lessonBlock.findMany({
+      where: { type: 'quiz', lesson: { module: { courseId } } },
+      select: { id: true, contentJson: true, sortOrder: true, lesson: { select: { id: true, title: true, sortOrder: true, module: { select: { sortOrder: true } } } } },
+    });
+    blocks.sort((a, b) => a.lesson.module.sortOrder - b.lesson.module.sortOrder || a.lesson.sortOrder - b.lesson.sortOrder || a.sortOrder - b.sortOrder);
+    const asked = blocks.flatMap((block) => (isQuizContent(block.contentJson) ? block.contentJson.questions.filter((q) => q.type === 'survey' || q.type === 'essay').map((q) => ({ block, q })) : []));
+    if (asked.length === 0) return { courseId, questions: [] };
+
+    const events = await this.prisma.learningEvent.findMany({
+      where: { verb: 'quiz_submitted', objectId: { in: [...new Set(asked.map((a) => a.block.id))] } },
+      orderBy: { createdAt: 'asc' },
+      select: { userId: true, objectId: true, result: true, createdAt: true },
+    });
+    // The newest attempt of each learner replaces the older ones.
+    const latest = new Map<string, (typeof events)[number]>();
+    for (const e of events) latest.set(`${e.userId}:${e.objectId}`, e);
+    const names = namedResults ? new Map((await this.prisma.user.findMany({ where: { id: { in: [...new Set([...latest.values()].map((e) => e.userId))] } }, select: { id: true, name: true } })).map((u) => [u.id, u.name])) : new Map<string, string>();
+
+    const questions = asked.map(({ block, q }) => {
+      const given = [...latest.values()].flatMap((e) => {
+        if (e.objectId !== block.id) return [];
+        const value = (e.result as { responses?: Record<string, string> } | null)?.responses?.[q.id];
+        return value ? [{ value, userId: e.userId, at: e.createdAt.toISOString() }] : [];
+      });
+      const base = { questionId: q.id, prompt: q.prompt, type: q.type as 'survey' | 'essay', lessonId: block.lesson.id, lessonTitle: block.lesson.title, answeredCount: given.length };
+      if (given.length > 0 && !namedResults && given.length < MIN_ANSWERS_ANONYMOUS) return { ...base, shown: false as const, options: [], answers: [] };
+      if (q.type === 'survey') {
+        const options = q.options.map((o) => {
+          const count = given.filter((g) => g.value === o.id).length;
+          return { id: o.id, text: o.text, count, pct: given.length ? Math.round((count / given.length) * 100) : 0 };
+        });
+        return { ...base, shown: true as const, options, answers: [] };
+      }
+      const answers = given.map((g) => ({ text: g.value, at: g.at, name: names.get(g.userId) ?? null })).sort((a, b) => b.at.localeCompare(a.at));
+      return { ...base, shown: true as const, options: [], answers };
+    });
+    return { courseId, questions };
+  }
+
   // Completion rate of the course and, for each quiz question, the share of
   // answers that were right (FA3.2.6). Counts every submitted attempt.
   async questionStats(ability: AppAbility, courseId: string, namedResults: boolean) {
