@@ -1,5 +1,5 @@
 import { CourseTree, isQuizContent } from '../assignments/learner-course';
-
+import { hasAnswerKey } from '../assignments/grading';
 // The checks behind the studio review, the publish dialog and the publish
 // route itself. A blocker stops publishing; a warning does not. Only things
 // that can be computed from the content are reported.
@@ -33,9 +33,7 @@ export function qualityChecks(course: CourseTree): QualityCheck[] {
       }
       questions.forEach((q, i) => {
         quizQuestions++;
-        const optionIds = new Set(q.options.map((o) => o.id));
-        const correct = q.type === 'multiple' ? (q.correctOptionIds ?? []) : q.correctOptionId ? [q.correctOptionId] : [];
-        if (correct.length === 0 || correct.some((id) => !optionIds.has(id))) {
+        if (!hasAnswerKey(q)) {
           checks.push({ id: `chk_correct_${q.id}`, severity: 'blocker', message: `Quiz has no correct answer marked in question ${i + 1}. Fix it before publishing.`, lessonId: lesson.id });
         }
         if (!q.explanation?.trim()) {

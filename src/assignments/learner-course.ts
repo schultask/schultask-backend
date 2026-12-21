@@ -35,9 +35,13 @@ export type QuizQuestion = {
   id: string;
   prompt: string;
   options: { id: string; text: string }[];
-  type?: 'single' | 'multiple';
+  type?: 'single' | 'multiple' | 'text' | 'numeric';
   correctOptionId?: string;
   correctOptionIds?: string[];
+  // text: the typed answers that count as right. numeric: the right number and how far off is still right.
+  acceptedAnswers?: string[];
+  numericAnswer?: number;
+  tolerance?: number;
   explanation?: string;
   topic?: string;
 };

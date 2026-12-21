@@ -11,6 +11,7 @@ import { CreateAssignmentDto } from './dto/create-assignment.dto';
 import { SubmitQuizDto } from './dto/submit-quiz.dto';
 import { courseTreeInclude, cycleStarts, loadLearnerActivity } from './learner-activity';
 import { AnswerQuestionDto } from './dto/answer-question.dto';
+import { correctAnswerText, correctOptionIds, givenAnswerText, isQuestionCorrect } from './grading';
 import { apiError } from '../common/api-error';
 import { AuditService } from '../audit/audit.service';
 import { GrantQuizAttemptsDto } from './dto/grant-quiz-attempts.dto';
@@ -24,29 +25,10 @@ import {
   lessonMinSeconds,
   minimumTimeLeft,
   QuizContent,
-  QuizQuestion,
   quizAccess,
   quizAttemptLimit,
   toIsoDate,
 } from './learner-course';
-
-// "multiple" questions score correct only if the submitted set is exactly
-// the correct set — no partial credit, so a learner can't game a 4-option
-// multi-select by just checking every box. "single" (including absent
-// `type`, i.e. pre-existing quiz data) keeps the original strict-equality
-// check unchanged.
-function isQuestionCorrect(question: QuizQuestion, answer: string | string[] | undefined): boolean {
-  if (question.type === 'multiple') {
-    const correct = new Set(question.correctOptionIds ?? []);
-    const given = new Set(Array.isArray(answer) ? answer : answer ? [answer] : []);
-    return given.size === correct.size && [...given].every((id) => correct.has(id));
-  }
-  return typeof answer === 'string' && answer === question.correctOptionId;
-}
-
-function correctOptionIds(question: QuizQuestion): string[] {
-  return question.type === 'multiple' ? (question.correctOptionIds ?? []) : question.correctOptionId ? [question.correctOptionId] : [];
-}
 
 @Injectable()
 export class AssignmentsService {
@@ -421,6 +403,7 @@ export class AssignmentsService {
       questionId: question.id,
       correct: isQuestionCorrect(question, dto.answer),
       correctOptionIds: correctOptionIds(question),
+      correctAnswerText: correctAnswerText(question),
       explanation: question.explanation ?? '',
     };
   }
@@ -471,8 +454,6 @@ export class AssignmentsService {
       return attemptNumber;
     });
 
-    const optionText = (q: QuizQuestion, ids: string[]) =>
-      ids.map((id) => q.options.find((o) => o.id === id)?.text).filter((t): t is string => !!t);
     const topics = new Map<string, { correctCount: number; totalCount: number }>();
     const toReview: { questionId: string; prompt: string; yourAnswerText: string[]; correctAnswerText: string[]; explanation: string }[] = [];
     for (const q of questions) {
@@ -482,12 +463,11 @@ export class AssignmentsService {
       if (correct) topic.correctCount++;
       topics.set(q.topic ?? 'General', topic);
       if (!correct) {
-        const given = dto.answers[q.id];
         toReview.push({
           questionId: q.id,
           prompt: q.prompt,
-          yourAnswerText: optionText(q, Array.isArray(given) ? given : given ? [given] : []),
-          correctAnswerText: optionText(q, correctOptionIds(q)),
+          yourAnswerText: givenAnswerText(q, dto.answers[q.id]),
+          correctAnswerText: correctAnswerText(q),
           explanation: q.explanation ?? '',
         });
       }
