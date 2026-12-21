@@ -604,9 +604,43 @@ export class AssignmentsService {
   // the course through CASL first (Enrollment itself carries no org_id).
   async findEnrollmentsForCourse(ability: AppAbility, courseId: string) {
     await this.courses.findCourseOrThrow(ability, courseId, 'read');
-    return this.prisma.enrollment.findMany({
+    const enrollments = await this.prisma.enrollment.findMany({
       where: { courseId },
       include: { user: { select: { id: true, name: true, email: true } } },
     });
+
+    // Only quizzes with an attempt limit matter here: they are the ones a
+    // manager can give more attempts on (see grantQuizAttempts).
+    const blocks = await this.prisma.lessonBlock.findMany({
+      where: { type: 'quiz', lesson: { module: { courseId } } },
+      select: { id: true, contentJson: true, lesson: { select: { title: true } } },
+    });
+    const limited = blocks.flatMap((b) => (isQuizContent(b.contentJson) && quizAttemptLimit(b.contentJson, 0) > 0 ? [{ id: b.id, title: b.lesson.title, content: b.contentJson }] : []));
+    if (limited.length === 0) return enrollments.map((e) => ({ ...e, quizzes: [] }));
+
+    const blockIds = limited.map((b) => b.id);
+    const [attemptRows, grantRows] = await Promise.all([
+      this.prisma.learningEvent.groupBy({
+        by: ['userId', 'objectId'],
+        where: { verb: 'quiz_submitted', objectId: { in: blockIds }, userId: { in: enrollments.map((e) => e.userId) } },
+        _count: { _all: true },
+      }),
+      this.prisma.quizAttemptGrant.groupBy({
+        by: ['enrollmentId', 'blockId'],
+        where: { enrollmentId: { in: enrollments.map((e) => e.id) }, blockId: { in: blockIds } },
+        _sum: { extraAttempts: true },
+      }),
+    ]);
+    const used = new Map(attemptRows.map((r) => [`${r.userId}:${r.objectId}`, r._count._all]));
+    const granted = new Map(grantRows.map((r) => [`${r.enrollmentId}:${r.blockId}`, r._sum.extraAttempts ?? 0]));
+    return enrollments.map((e) => ({
+      ...e,
+      quizzes: limited.map((b) => ({
+        blockId: b.id,
+        lessonTitle: b.title,
+        used: used.get(`${e.userId}:${b.id}`) ?? 0,
+        limit: quizAttemptLimit(b.content, granted.get(`${e.id}:${b.id}`) ?? 0),
+      })),
+    }));
   }
 }

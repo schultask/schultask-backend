@@ -21,13 +21,14 @@ export function quizAttemptLimit(content: QuizContent, grantedAttempts: number) 
 }
 
 // What a learner may do with one quiz, given how many times they submitted it,
-// whether they passed, and the author's limit (0 = unlimited, the default:
-// most courses inform and a quiz there is for practice). Submitting stops at the
-// limit. The answer key opens only once the quiz is passed or the attempts are
-// used up, so it cannot be read first and then used to pass.
-export function quizAccess(attemptsMade: number, passed: boolean, maxAttempts: number) {
-  const exhausted = maxAttempts > 0 && attemptsMade >= maxAttempts;
-  return { canSubmit: !exhausted, canSeeAnswers: passed || exhausted };
+// whether they passed, and their limit (0 = unlimited, the default: most courses
+// inform, and a quiz there is practice). Submitting stops at the limit. On a
+// limited quiz the answer key opens only once it is passed or the attempts are
+// used up, so it cannot be read first and then used to pass. An unlimited quiz
+// has nothing to protect, so it gives live feedback after each question.
+export function quizAccess(attemptsMade: number, passed: boolean, limit: number) {
+  const exhausted = limit > 0 && attemptsMade >= limit;
+  return { canSubmit: !exhausted, canSeeAnswers: limit === 0 || passed || exhausted };
 }
 
 export type QuizQuestion = {
@@ -86,7 +87,7 @@ export type LessonMeta = {
   status: LessonStatus;
   required: boolean;
   tags: string[];
-  quiz: { questionCount: number; passMarkPct: number; attempt: number; maxAttempts: number; timed: boolean } | null;
+  quiz: { questionCount: number; passMarkPct: number; attempt: number; maxAttempts: number; exhausted: boolean; timed: boolean } | null;
 };
 
 // Modules unlock in order: a module opens once every required lesson of the
@@ -123,6 +124,7 @@ export function learnerProgress(
               passMarkPct: quiz.content.passingScorePct ?? 0,
               attempt: Math.min((quizAttempts.get(quiz.blockId) ?? 0) + 1, quizAttemptLimit(quiz.content, grantedAttempts.get(quiz.blockId) ?? 0) || Infinity),
               maxAttempts: quizAttemptLimit(quiz.content, grantedAttempts.get(quiz.blockId) ?? 0),
+              exhausted: !quizAccess(quizAttempts.get(quiz.blockId) ?? 0, false, quizAttemptLimit(quiz.content, grantedAttempts.get(quiz.blockId) ?? 0)).canSubmit,
               timed: false,
             }
           : null,

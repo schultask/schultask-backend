@@ -66,8 +66,12 @@ describe('enrollmentProgress', () => {
 // The attempt limit and the answer key (FA2.2.13, FA2.2.17).
 describe('quizAccess', () => {
   it('never stops submissions when the quiz has no limit', () => {
-    expect(quizAccess(0, false, 0)).toEqual({ canSubmit: true, canSeeAnswers: false });
-    expect(quizAccess(500, false, 0)).toEqual({ canSubmit: true, canSeeAnswers: false });
+    expect(quizAccess(0, false, 0).canSubmit).toBe(true);
+    expect(quizAccess(500, false, 0).canSubmit).toBe(true);
+  });
+
+  it('shows the answers on an unlimited quiz, which is practice', () => {
+    expect(quizAccess(0, false, 0).canSeeAnswers).toBe(true);
   });
 
   it('lets a learner submit until the limit, and hides the answers meanwhile', () => {
