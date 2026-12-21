@@ -182,7 +182,7 @@ export class AiController {
     const language = course.languages[0] === 'en' ? 'en' : 'de';
     const titles = course.modules.flatMap((m) => m.lessons.map((l) => l.title));
     try {
-      const written = await this.llm.writeLesson({ brief: course.description ?? course.title, audience: 'employees', language, tone: 'neutral', sourceText: '' }, course.title, lesson.module.title, lesson.title, titles);
+      const written = await this.llm.writeLesson({ brief: course.description ?? course.title, audience: 'employees', language, tone: 'neutral', ...(await this.drafts.sourcesOf(course.id)) }, course.title, lesson.module.title, lesson.title, titles);
       return { action: 'write', proposedBodyHtml: lessonAsHtml(written.blocks), estimatedMinutes: written.estimatedMinutes };
     } catch {
       throw apiError(502, 'ai_unavailable', 'The AI service did not answer. Try again.');
@@ -208,7 +208,7 @@ export class AiController {
     await this.usage.consume(user.orgId, 'suggest');
     const titles = course.modules.flatMap((m) => m.lessons.map((l) => l.title));
     try {
-      const written = await this.llm.writeLesson(this.contextOf(course), course.title, lesson.module.title, lesson.title, titles, undefined, dto.instruction?.trim());
+      const written = await this.llm.writeLesson(await this.contextOf(course), course.title, lesson.module.title, lesson.title, titles, undefined, dto.instruction?.trim());
       await this.drafts.saveLesson(id, written.blocks, written.estimatedMinutes);
     } catch {
       throw apiError(502, 'ai_unavailable', 'The AI service did not answer. Try again.');
@@ -235,7 +235,7 @@ export class AiController {
     await this.usage.consume(user.orgId, 'suggest');
     let content: Record<string, unknown> | null;
     try {
-      content = await this.llm.rewriteBlock(this.contextOf(course), { course: course.title, lesson: block.lesson.title, lessonText: text, type: block.type, current, request: dto.instruction?.trim() });
+      content = await this.llm.rewriteBlock(await this.contextOf(course), { course: course.title, lesson: block.lesson.title, lessonText: text, type: block.type, current, request: dto.instruction?.trim() });
     } catch {
       throw apiError(502, 'ai_unavailable', 'The AI service did not answer. Try again.');
     }
@@ -252,8 +252,9 @@ export class AiController {
     return this.drafts.restart(user, id, dto.instruction?.trim());
   }
 
-  private contextOf(course: { title: string; description: string | null; languages: string[] }) {
-    return { brief: course.description ?? course.title, audience: 'employees', language: course.languages[0] === 'en' ? ('en' as const) : ('de' as const), tone: 'neutral' as const, sourceText: '' };
+  // The brief, plus the documents the course was written from, so a rewrite keeps to them and can cite them.
+  private async contextOf(course: { id: string; title: string; description: string | null; languages: string[] }) {
+    return { brief: course.description ?? course.title, audience: 'employees', language: course.languages[0] === 'en' ? ('en' as const) : ('de' as const), tone: 'neutral' as const, ...(await this.drafts.sourcesOf(course.id)) };
   }
 
   // This month's AI requests against the company's limit (FA1.2.9).

@@ -222,6 +222,7 @@ model Course {
   // Set while an AI draft waits for the author to approve its outline: what the job needs to write the lessons later.
   aiDraft                Json?            @map("ai_draft")
   snapshots              CourseSnapshot[]
+  sources                AiAttachment[]
   // Catalog: the course this one was copied from (company copies), and, on
   // catalog courses themselves, the license terms and when content was last checked.
   copiedFromId           String?          @map("copied_from_id")
@@ -807,17 +808,23 @@ model TeamMember {
   @@map("team_members")
 }
 
-// Source material for an AI draft: the text is extracted at upload and the
-// row is deleted when the draft job ends (or after a day, if never used).
+// Source material for an AI draft: the text is extracted at upload. Once a draft
+// course exists the row is linked to it and stays as the course's sources, so a
+// later regenerate can use the same documents. It goes with the course. A row
+// never linked to a course is deleted after a day.
 model AiAttachment {
   id        String   @id @default(uuid())
   orgId     String   @map("org_id")
   userId    String   @map("user_id")
   filename  String
   text      String
+  courseId  String?  @map("course_id")
   createdAt DateTime @default(now()) @map("created_at")
 
+  course Course? @relation(fields: [courseId], references: [id], onDelete: Cascade)
+
   @@index([orgId])
+  @@index([courseId])
   @@map("ai_attachments")
 }
 

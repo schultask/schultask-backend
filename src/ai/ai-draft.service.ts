@@ -11,6 +11,7 @@ import { AiDraftDto } from './dto/ai-draft.dto';
 import { DraftContext, LlmService } from './llm.service';
 import type { BlockDraft } from './lesson-blocks';
 import { AiUsageService } from './ai-usage.service';
+import { toSources } from './sources';
 import { LessonVersionsService } from '../courses/lesson-versions.service';
 import { CourseSnapshotsService } from '../courses/course-snapshots.service';
 
@@ -79,6 +80,12 @@ export class AiDraftService {
     return { jobId: job.id, courseId: course.id };
   }
 
+  // The documents a course was written from, as the AI reads them. Empty when it was written from a brief alone.
+  async sourcesOf(courseId: string): Promise<{ sourceText: string; sourceDocs: { name: string; text: string }[] }> {
+    const docs = await this.prisma.aiAttachment.findMany({ where: { courseId }, orderBy: { createdAt: 'asc' }, select: { filename: true, text: true } });
+    return toSources(docs);
+  }
+
   // Writes the lessons of an outline the author has approved. The brief and the documents were kept for this.
   async writeApproved(user: { id: string; orgId: string }, courseId: string) {
     const course = await this.prisma.course.findFirst({ where: { id: courseId, orgId: user.orgId }, select: { status: true, aiJobId: true, aiDraft: true } });
@@ -115,7 +122,7 @@ export class AiDraftService {
       userId: user.id,
       moduleCount: Math.min(Math.max(course._count.modules, 1), 8),
       ctx: { brief, audience: 'All employees', language: course.languages[0] === 'en' ? 'en' : 'de', tone: 'neutral' },
-      attachmentIds: [],
+      attachmentIds: (await this.prisma.aiAttachment.findMany({ where: { courseId, orgId: user.orgId }, select: { id: true } })).map((a) => a.id),
     };
     const job = await this.queue.add('draft', data, { removeOnComplete: { age: 86400 }, removeOnFail: { age: 86400 } });
     await this.prisma.course.update({ where: { id: courseId }, data: { aiJobId: job.id } });
@@ -295,8 +302,8 @@ export class AiDraftService {
     } finally {
       this.running.delete(job.id!);
       await this.clearRunning(courseId, job.id);
-      // Documents wait for the lessons while an outline waits for approval, and for a retry when writing it failed.
-      if (mode === 'full' || (mode === 'write' && succeeded)) await this.prisma.aiAttachment.deleteMany({ where: { id: { in: attachmentIds }, orgId } });
+      // The documents stay with the course, for the lessons of an approved outline and for any regenerate later.
+      await this.prisma.aiAttachment.updateMany({ where: { id: { in: attachmentIds }, orgId }, data: { courseId } });
     }
   }
 

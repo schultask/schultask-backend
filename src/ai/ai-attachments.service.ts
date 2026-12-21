@@ -33,10 +33,10 @@ export class AiAttachmentsService {
     return { id: row.id };
   }
 
-  // A draft deletes its files when it ends; this catches the ones never used.
+  // A file a draft course uses stays with that course. This deletes the ones never used.
   @Cron('0 4 * * *')
   async deleteStale() {
-    await this.prisma.aiAttachment.deleteMany({ where: { createdAt: { lt: new Date(Date.now() - 24 * 60 * 60 * 1000) } } });
+    await this.prisma.aiAttachment.deleteMany({ where: { courseId: null, createdAt: { lt: new Date(Date.now() - 24 * 60 * 60 * 1000) } } });
   }
 
   private async read(kind: Kind, buffer: Buffer): Promise<string> {
