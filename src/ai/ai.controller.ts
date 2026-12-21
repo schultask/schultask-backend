@@ -8,6 +8,7 @@ import { CheckAbility } from '../casl/check-ability.decorator';
 import { AppAbility } from '../casl/casl-ability.factory';
 import { CurrentUser, CurrentUserPayload } from '../auth/current-user.decorator';
 import { CoursesService } from '../courses/courses.service';
+import { LessonVersionsService } from '../courses/lesson-versions.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { AI_OUTLINE_QUEUE } from './ai.constants';
 import { GenerateOutlineDto } from './dto/generate-outline.dto';
@@ -39,6 +40,7 @@ export class AiController {
     private readonly attachments: AiAttachmentsService,
     private readonly usage: AiUsageService,
     private readonly chatAgent: ChatAgentService,
+    private readonly versions: LessonVersionsService,
   ) {}
 
   // The company can switch AI drafting off (Data & privacy settings).
@@ -238,6 +240,7 @@ export class AiController {
       throw apiError(502, 'ai_unavailable', 'The AI service did not answer. Try again.');
     }
     if (!content || blockContentProblem(block.type, content)) throw apiError(400, 'block_not_regenerable', 'The AI cannot write this kind of block.');
+    await this.versions.snapshot(block.lessonId, 'ai_block');
     return this.prisma.lessonBlock.update({ where: { id }, data: { contentJson: content as Prisma.InputJsonValue } });
   }
 

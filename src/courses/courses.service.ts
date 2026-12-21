@@ -244,7 +244,7 @@ export class CoursesService {
   // --- Lesson blocks (a lesson's actual content — scoped one level below
   // lessons: module -> course -> ability, same pattern as lessons above) ---
 
-  private async findLessonOrThrow(ability: AppAbility, moduleId: string, lessonId: string, action: CourseAction) {
+  async findLessonOrThrow(ability: AppAbility, moduleId: string, lessonId: string, action: CourseAction) {
     await this.findModuleOrThrow(ability, moduleId, action);
     const lesson = await this.prisma.lesson.findFirst({ where: { id: lessonId, moduleId } });
     if (!lesson) throw new NotFoundException('Lesson not found');

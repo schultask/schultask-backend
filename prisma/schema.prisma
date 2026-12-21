@@ -299,8 +299,26 @@ model Lesson {
   blocks   LessonBlock[]
   notes    LessonNote[]
   openings LessonOpening[]
+  versions LessonVersion[]
 
   @@map("lessons")
+}
+
+// What a lesson held just before something replaced its blocks (an AI rewrite or a restore), so an author can go back.
+// `blocks` is the list of { type, contentUrl, contentKey, contentJson, sortOrder }. Only the newest few are kept.
+model LessonVersion {
+  id        String   @id @default(uuid())
+  lessonId  String   @map("lesson_id")
+  // Why it was saved: ai_write, ai_block or restore.
+  reason    String
+  title     String
+  blocks    Json
+  createdAt DateTime @default(now()) @map("created_at")
+
+  lesson Lesson @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+
+  @@index([lessonId, createdAt])
+  @@map("lesson_versions")
 }
 
 model LessonBlock {

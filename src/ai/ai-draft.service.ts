@@ -11,6 +11,7 @@ import { AiDraftDto } from './dto/ai-draft.dto';
 import { DraftContext, LlmService } from './llm.service';
 import type { BlockDraft } from './lesson-blocks';
 import { AiUsageService } from './ai-usage.service';
+import { LessonVersionsService } from '../courses/lesson-versions.service';
 
 export const MIN_BRIEF_CHARS = 15;
 const FINAL_QUIZ_QUESTIONS = 4;
@@ -41,6 +42,7 @@ export class AiDraftService {
     private readonly prisma: PrismaService,
     private readonly llm: LlmService,
     private readonly usage: AiUsageService,
+    private readonly versions: LessonVersionsService,
   ) {}
 
   async start(user: { id: string; orgId: string }, dto: AiDraftDto) {
@@ -340,6 +342,8 @@ export class AiDraftService {
 
   // The drafted lesson replaces the empty placeholder block the outline step created.
   async saveLesson(lessonId: string, blocks: BlockDraft[], minutes: number) {
+    // What the lesson held before is kept, so a rewrite never costs an author their text.
+    await this.versions.snapshot(lessonId, 'ai_write');
     await this.prisma.$transaction([
       this.prisma.lessonBlock.deleteMany({ where: { lessonId } }),
       this.prisma.lessonBlock.createMany({ data: blocks.map((block, sortOrder) => ({ lessonId, type: block.type, contentJson: block.contentJson as Prisma.InputJsonValue, sortOrder })) }),
