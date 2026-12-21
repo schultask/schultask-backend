@@ -1,4 +1,4 @@
-import { correctAnswerText, givenAnswerText, hasAnswerKey, isQuestionCorrect } from './grading';
+import { correctAnswerText, givenAnswerText, hasAnswerKey, isQuestionCorrect, learnerQuestion, type GradedQuestion } from './grading';
 
 const options = [
   { id: 'a', text: 'True' },
@@ -85,5 +85,61 @@ describe('answer key check', () => {
     expect(hasAnswerKey({ type: 'text', options: [], acceptedAnswers: ['  '] })).toBe(false);
     expect(hasAnswerKey({ type: 'numeric', options: [], numericAnswer: 0 })).toBe(true);
     expect(hasAnswerKey({ type: 'numeric', options: [] })).toBe(false);
+  });
+});
+
+describe('fill in the blanks', () => {
+  const q: GradedQuestion = { type: 'fill_blank', prompt: 'The ___ is the capital of ___.', options: [], blanks: [['Paris'], ['France', 'Frankreich']] };
+  it('needs every gap right, ignoring capitals and spaces', () => {
+    expect(isQuestionCorrect(q, ['paris', ' Frankreich '])).toBe(true);
+    expect(isQuestionCorrect(q, ['paris', 'Spain'])).toBe(false);
+    expect(isQuestionCorrect(q, ['paris'])).toBe(false);
+    expect(isQuestionCorrect(q, ['', ''])).toBe(false);
+    expect(isQuestionCorrect(q, 'paris')).toBe(false);
+  });
+  it('has a key only when the gaps and answers line up', () => {
+    expect(hasAnswerKey(q)).toBe(true);
+    expect(hasAnswerKey({ ...q, blanks: [['Paris']] })).toBe(false);
+    expect(hasAnswerKey({ ...q, blanks: [[''], ['x']] })).toBe(false);
+  });
+  it('shows a word bank with the answers and distractors but not which gap each fits', () => {
+    const shown = learnerQuestion({ ...q, id: 'q1', wordBank: true, distractors: ['Spain'] });
+    expect(shown).toMatchObject({ blankCount: 2, wordBank: ['France', 'Paris', 'Spain'] });
+    expect(shown).not.toHaveProperty('blanks');
+    expect(learnerQuestion({ ...q, id: 'q1' })).toMatchObject({ wordBank: undefined });
+  });
+});
+
+describe('matching', () => {
+  const q: GradedQuestion = {
+    type: 'match',
+    options: [{ id: 'r1', text: 'Berlin' }, { id: 'r2', text: 'Paris' }],
+    pairs: [{ id: 'p1', left: 'Germany', correctOptionId: 'r1' }, { id: 'p2', left: 'France', correctOptionId: 'r2' }],
+  };
+  it('needs every pair right', () => {
+    expect(isQuestionCorrect(q, ['r1', 'r2'])).toBe(true);
+    expect(isQuestionCorrect(q, ['r2', 'r1'])).toBe(false);
+    expect(isQuestionCorrect(q, ['r1'])).toBe(false);
+  });
+  it('keeps the key out of what the learner gets and words the review', () => {
+    expect(JSON.stringify(learnerQuestion({ ...q, id: 'q', prompt: 'Match' }))).not.toContain('correctOptionId');
+    expect(correctAnswerText(q)).toEqual(['Germany → Berlin', 'France → Paris']);
+    expect(givenAnswerText(q, ['r2', 'r1'])).toEqual(['Germany → Paris', 'France → Berlin']);
+    expect(hasAnswerKey(q)).toBe(true);
+    expect(hasAnswerKey({ ...q, pairs: [{ id: 'p1', left: 'x', correctOptionId: 'zz' }] })).toBe(false);
+  });
+});
+
+describe('ordering', () => {
+  const q: GradedQuestion = { type: 'order', options: [{ id: 'a', text: 'First' }, { id: 'b', text: 'Second' }, { id: 'c', text: 'Third' }] };
+  it('needs the exact order', () => {
+    expect(isQuestionCorrect(q, ['a', 'b', 'c'])).toBe(true);
+    expect(isQuestionCorrect(q, ['b', 'a', 'c'])).toBe(false);
+    expect(isQuestionCorrect(q, ['a', 'b'])).toBe(false);
+  });
+  it('never shows the items in the right order', () => {
+    const shown = learnerQuestion({ ...q, id: 'q', prompt: 'Sort' }) as { options: { id: string }[] };
+    expect(shown.options.map((o) => o.id)).not.toEqual(['a', 'b', 'c']);
+    expect(shown.options).toHaveLength(3);
   });
 });

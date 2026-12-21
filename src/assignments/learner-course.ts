@@ -35,7 +35,12 @@ export type QuizQuestion = {
   id: string;
   prompt: string;
   options: { id: string; text: string }[];
-  type?: 'single' | 'multiple' | 'text' | 'numeric';
+  type?: 'single' | 'multiple' | 'text' | 'numeric' | 'fill_blank' | 'match' | 'order';
+  style?: 'words';
+  blanks?: string[][];
+  wordBank?: boolean;
+  distractors?: string[];
+  pairs?: { id: string; left: string; correctOptionId?: string }[];
   correctOptionId?: string;
   correctOptionIds?: string[];
   // text: the typed answers that count as right. numeric: the right number and how far off is still right.

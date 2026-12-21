@@ -75,19 +75,88 @@
     return escapeHtml(html);
   }
 
+  // Grading mirrors the server (schultask-backend/src/assignments/grading.ts), so an exported quiz
+  // scores the same as the online one. Keep the two in step.
+  function normalizeText(value) {
+    return String(value == null ? "" : value).normalize("NFC").trim().replace(/\s+/g, " ").toLocaleLowerCase("de");
+  }
+
+  function parseNumber(value) {
+    var cleaned = String(value == null ? "" : value).trim().replace(",", ".");
+    if (!/^[+-]?(\d+\.?\d*|\.\d+)$/.test(cleaned)) return null;
+    var parsed = Number(cleaned);
+    return isFinite(parsed) ? parsed : null;
+  }
+
   function isQuestionCorrect(question, answer) {
-    if (question.type === "multiple") {
-      var correct = {};
-      (question.correctOptionIds || []).forEach(function (id) {
-        correct[id] = true;
-      });
-      var given = Array.isArray(answer) ? answer : answer ? [answer] : [];
-      if (given.length !== (question.correctOptionIds || []).length) return false;
-      return given.every(function (id) {
-        return correct[id];
-      });
+    var list = Array.isArray(answer) ? answer : null;
+    switch (question.type) {
+      case "multiple": {
+        var correct = {};
+        (question.correctOptionIds || []).forEach(function (id) {
+          correct[id] = true;
+        });
+        var given = Array.isArray(answer) ? answer : answer ? [answer] : [];
+        if (given.length !== (question.correctOptionIds || []).length) return false;
+        return given.every(function (id) {
+          return correct[id];
+        });
+      }
+      case "text":
+        return (
+          typeof answer === "string" &&
+          normalizeText(answer) !== "" &&
+          (question.acceptedAnswers || []).some(function (a) {
+            return normalizeText(a) === normalizeText(answer);
+          })
+        );
+      case "numeric": {
+        var parsed = parseNumber(answer);
+        if (parsed === null || typeof question.numericAnswer !== "number") return false;
+        var tolerance = typeof question.tolerance === "number" && question.tolerance > 0 ? question.tolerance : 0;
+        return Math.abs(parsed - question.numericAnswer) <= tolerance + 1e-9;
+      }
+      case "fill_blank": {
+        var blanks = question.blanks || [];
+        return (
+          !!list &&
+          blanks.length > 0 &&
+          list.length === blanks.length &&
+          blanks.every(function (accepted, k) {
+            return (
+              normalizeText(list[k]) !== "" &&
+              accepted.some(function (a) {
+                return normalizeText(a) === normalizeText(list[k]);
+              })
+            );
+          })
+        );
+      }
+      case "match": {
+        var pairs = question.pairs || [];
+        return (
+          !!list &&
+          pairs.length > 0 &&
+          list.length === pairs.length &&
+          pairs.every(function (p, k) {
+            return !!p.correctOptionId && list[k] === p.correctOptionId;
+          })
+        );
+      }
+      case "order": {
+        var opts = question.options || [];
+        return (
+          !!list &&
+          opts.length > 1 &&
+          list.length === opts.length &&
+          opts.every(function (o, k) {
+            return list[k] === o.id;
+          })
+        );
+      }
+      default:
+        return answer === question.correctOptionId;
     }
-    return answer === question.correctOptionId;
   }
 
   // A lesson is "done" once markComplete() has been called for it, same as
@@ -316,6 +385,100 @@
     }
   }
 
+  function fieldName(block, q) {
+    return "q-" + block.id + "-" + q.id;
+  }
+
+  function selectHtml(name, index, options, label) {
+    var html = '<select class="st-select" name="' + escapeHtml(name) + '" data-index="' + index + '" aria-label="' + escapeHtml(label) + '"><option value="">Choose...</option>';
+    options.forEach(function (o) {
+      html += '<option value="' + escapeHtml(o.value) + '">' + escapeHtml(o.label) + "</option>";
+    });
+    return html + "</select>";
+  }
+
+  function renderQuestion(block, q, qi) {
+    var name = fieldName(block, q);
+    var heading = (qi + 1) + ". ";
+    var html;
+    if (q.type === "fill_blank") {
+      var parts = String(q.prompt || "").split("___");
+      var bank = [];
+      if (q.wordBank) {
+        (q.blanks || []).forEach(function (a) {
+          if (a[0] && bank.indexOf(a[0]) < 0) bank.push(a[0]);
+        });
+        (q.distractors || []).forEach(function (d) {
+          if (bank.indexOf(d) < 0) bank.push(d);
+        });
+        bank.sort();
+      }
+      html = "<p><strong>" + heading + "</strong>";
+      parts.forEach(function (part, k) {
+        html += escapeHtml(part);
+        if (k < parts.length - 1) {
+          html += q.wordBank
+            ? selectHtml(name, k, bank.map(function (w) { return { value: w, label: w }; }), "Gap " + (k + 1))
+            : '<input type="text" class="st-gap" name="' + escapeHtml(name) + '" data-index="' + k + '" aria-label="Gap ' + (k + 1) + '" autocomplete="off" />';
+        }
+      });
+      return html + "</p>";
+    }
+    html = "<p><strong>" + heading + escapeHtml(q.prompt) + "</strong></p>";
+    if (q.type === "text" || q.type === "numeric") {
+      return html + '<input type="text" class="st-gap" name="' + escapeHtml(name) + '"' + (q.type === "numeric" ? ' inputmode="decimal"' : "") + ' aria-label="Your answer" autocomplete="off" />';
+    }
+    if (q.type === "match") {
+      var rights = (q.options || []).map(function (o) { return { value: o.id, label: o.text }; });
+      (q.pairs || []).forEach(function (p, k) {
+        html += '<div class="st-match"><span>' + escapeHtml(p.left) + "</span>" + selectHtml(name, k, rights, "Match for " + p.left) + "</div>";
+      });
+      return html;
+    }
+    if (q.type === "order") {
+      // Shown backwards so the right order is never on screen. The learner gives each item a position.
+      var items = (q.options || []).slice().reverse();
+      var positions = items.map(function (_, k) { return { value: String(k + 1), label: String(k + 1) }; });
+      items.forEach(function (o) {
+        html += '<div class="st-match"><span>' + escapeHtml(o.text) + "</span>" + selectHtml(name, o.id, positions, "Position of " + o.text) + "</div>";
+      });
+      return html;
+    }
+    var inputType = q.type === "multiple" ? "checkbox" : "radio";
+    (q.options || []).forEach(function (opt) {
+      html += '<label class="st-quiz-option"><input type="' + inputType + '" name="' + escapeHtml(name) + '" value="' + escapeHtml(opt.id) + '" /> ' + escapeHtml(opt.text) + "</label>";
+    });
+    return html;
+  }
+
+  // What the learner entered for one question, in the shape isQuestionCorrect expects.
+  function readAnswer(form, block, q) {
+    var els = form.querySelectorAll('[name="' + fieldName(block, q) + '"]');
+    var list = Array.prototype.slice.call(els);
+    if (q.type === "multiple") {
+      return list.filter(function (el) { return el.checked; }).map(function (el) { return el.value; });
+    }
+    if (q.type === "text" || q.type === "numeric") return list[0] ? list[0].value : "";
+    if (q.type === "fill_blank" || q.type === "match") {
+      return list
+        .sort(function (a, b) { return Number(a.getAttribute("data-index")) - Number(b.getAttribute("data-index")); })
+        .map(function (el) { return el.value; });
+    }
+    if (q.type === "order") {
+      // Item ids sorted by the position chosen. Missing or repeated positions can never be right.
+      var chosen = list.map(function (el) { return { id: el.getAttribute("data-index"), pos: Number(el.value) }; });
+      var seen = {};
+      var valid = chosen.every(function (c) {
+        if (!c.pos || seen[c.pos]) return false;
+        seen[c.pos] = true;
+        return true;
+      });
+      return valid ? chosen.sort(function (a, b) { return a.pos - b.pos; }).map(function (c) { return c.id; }) : [];
+    }
+    var checked = list.filter(function (el) { return el.checked; })[0];
+    return checked ? checked.value : null;
+  }
+
   function renderQuiz(lesson, block) {
     var questions = block.questions || [];
     if (questions.length === 0) return '<p class="st-empty">This quiz has no questions.</p>';
@@ -343,22 +506,7 @@
 
     var html = '<form class="quiz-form" data-block-id="' + block.id + '">';
     questions.forEach(function (q, qi) {
-      var inputType = q.type === "multiple" ? "checkbox" : "radio";
-      html += '<div class="st-quiz-question"><p><strong>' + (qi + 1) + ". " + escapeHtml(q.prompt) + "</strong></p>";
-      (q.options || []).forEach(function (opt) {
-        html +=
-          '<label class="st-quiz-option"><input type="' +
-          inputType +
-          '" name="q-' +
-          block.id +
-          "-" +
-          q.id +
-          '" value="' +
-          opt.id +
-          '" /> ' +
-          escapeHtml(opt.text) +
-          "</label>";
-      });
+      html += '<div class="st-quiz-question" data-question-id="' + escapeHtml(q.id) + '">' + renderQuestion(block, q, qi);
       html += "</div>";
     });
     html += '<button type="submit" class="st-btn">Submit quiz</button>';
@@ -387,17 +535,7 @@
       var questions = block.questions || [];
       var correctCount = 0;
       questions.forEach(function (q) {
-        var answer;
-        if (q.type === "multiple") {
-          answer = Array.prototype.slice
-            .call(form.querySelectorAll('input[name="q-' + blockId + "-" + q.id + '"]:checked'))
-            .map(function (el) {
-              return el.value;
-            });
-        } else {
-          var checked = form.querySelector('input[name="q-' + blockId + "-" + q.id + '"]:checked');
-          answer = checked ? checked.value : null;
-        }
+        var answer = readAnswer(form, block, q);
         if (isQuestionCorrect(q, answer)) correctCount++;
       });
       var scorePct = Math.round((correctCount / questions.length) * 100);

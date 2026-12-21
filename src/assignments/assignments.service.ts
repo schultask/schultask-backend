@@ -11,7 +11,7 @@ import { CreateAssignmentDto } from './dto/create-assignment.dto';
 import { SubmitQuizDto } from './dto/submit-quiz.dto';
 import { courseTreeInclude, cycleStarts, loadLearnerActivity } from './learner-activity';
 import { AnswerQuestionDto } from './dto/answer-question.dto';
-import { correctAnswerText, correctOptionIds, givenAnswerText, isQuestionCorrect } from './grading';
+import { correctAnswerText, correctOptionIds, givenAnswerText, isQuestionCorrect, learnerQuestion } from './grading';
 import { apiError } from '../common/api-error';
 import { AuditService } from '../audit/audit.service';
 import { GrantQuizAttemptsDto } from './dto/grant-quiz-attempts.dto';
@@ -304,12 +304,7 @@ export class AssignmentsService {
                 ...block,
                 contentJson: {
                   passingScorePct: block.contentJson.passingScorePct,
-                  questions: block.contentJson.questions.map((q) => ({
-                    id: q.id,
-                    prompt: q.prompt,
-                    options: q.options,
-                    type: q.type,
-                  })),
+                  questions: block.contentJson.questions.map(learnerQuestion),
                 },
               };
             }),

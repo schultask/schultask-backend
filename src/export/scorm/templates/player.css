@@ -240,3 +240,8 @@ body {
 .st-timeline p { margin: 2px 0 0; color: #3b3f4a; }
 .st-ack { background: #fff; border: 1px solid #e3e3e0; border-radius: 12px; padding: 14px; }
 .st-ack-done { color: #1a7f4b; font-weight: 600; margin: 8px 0 0; }
+
+.st-gap { font: inherit; padding: 4px 8px; margin: 0 4px; border: 1px solid #c9c9c5; border-radius: 6px; min-width: 120px; }
+.st-select { font: inherit; padding: 4px 8px; margin: 0 4px; border: 1px solid #c9c9c5; border-radius: 6px; background: #fff; }
+.st-match { display: flex; align-items: center; gap: 12px; margin: 6px 0; }
+.st-match > span { flex: 1; }
