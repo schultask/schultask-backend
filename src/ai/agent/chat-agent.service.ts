@@ -12,6 +12,13 @@ import { OpenSerpClient, SearchHit } from './openserp.client';
 
 export type ChatSource = { title: string; url: string };
 export type ChatUser = { orgId: string; userId: string };
+// One tool call, as the chat shows it. It never holds refused words: a blocked call has no input.
+export type ChatStep = {
+  tool: 'web_search' | 'read_web_page';
+  status: 'done' | 'blocked' | 'failed';
+  input: string;
+  results: ChatSource[];
+};
 
 const WEB_RULES =
   ' You can search the web with web_search and read one result with read_web_page. Use them only when the expert asks for outside facts, ' +
@@ -23,8 +30,16 @@ const WEB_RULES =
 
 const RUN_TIMEOUT_MS = 60_000;
 
+// Development stub only: a few follow-up questions, so a stubbed chat does not repeat itself.
+const STUB_FOLLOW_UPS = [
+  'Thanks. Who are the learners, and what should they be able to do after the course?',
+  'Got it. How long should the course take, and in which language?',
+  'Good. Which topics must be covered, and is there a standard or law the course has to follow?',
+  'Thanks, that is enough to start. You can generate the course now, or tell me more.',
+];
+
 // What one chat turn learns from the web. It lives for one request only.
-type Turn = { user: ChatUser; config: GuardrailConfig; hits: Map<string, SearchHit> };
+type Turn = { user: ChatUser; config: GuardrailConfig; hits: Map<string, SearchHit>; steps: ChatStep[] };
 
 // The chat's agent. It is built per request, has read-only tools and no access to our data, and
 // every tool sits behind the guardrails in guardrails.ts, the company's guardrail settings and the
@@ -63,6 +78,7 @@ export class ChatAgentService {
       async ({ query }) => {
         const checked = checkSearchQuery(query, config);
         if (!checked.ok) {
+          turn.steps.push({ tool: 'web_search', status: 'blocked', input: '', results: [] });
           await blocked('web_search', checked.rule, checked.detail);
           return `Search refused. ${checked.reason}`;
         }
@@ -71,10 +87,12 @@ export class ChatAgentService {
           const { hits, dropped } = await this.search.search(checked.value, config);
           for (const d of dropped) await blocked('web_search', d.rule, d.detail);
           for (const hit of hits) turn.hits.set(hit.url, hit);
+          turn.steps.push({ tool: 'web_search', status: 'done', input: checked.value, results: hits.map(({ title, url }) => ({ title, url })) });
           if (hits.length === 0) return 'No results. Try different general words.';
           const body = hits.map((hit, i) => `${i + 1}. ${hit.title}\n${hit.url}\n${hit.snippet}`).join('\n\n');
           return fenceUntrusted('search_results', body);
         } catch (error) {
+          turn.steps.push({ tool: 'web_search', status: 'failed', input: checked.value, results: [] });
           return unavailable('Web search', 'web_search', error);
         }
       },
@@ -89,6 +107,7 @@ export class ChatAgentService {
       async ({ url }) => {
         const checked = checkPageUrl(url, new Set(turn.hits.keys()), config.blockedDomains);
         if (!checked.ok) {
+          turn.steps.push({ tool: 'read_web_page', status: 'blocked', input: '', results: [] });
           await blocked('read_web_page', checked.rule, checked.detail);
           return `Read refused. ${checked.reason}`;
         }
@@ -96,9 +115,12 @@ export class ChatAgentService {
           await this.usage.consume(user.orgId, 'search');
           const { text, dropped } = await this.search.readPage(checked.value, config);
           if (dropped) await blocked('read_web_page', dropped.rule, dropped.detail);
+          const page = turn.hits.get(checked.value) ?? turn.hits.get(url);
+          turn.steps.push({ tool: 'read_web_page', status: text === null ? 'blocked' : 'done', input: new URL(checked.value).hostname, results: page ? [{ title: page.title, url: page.url }] : [] });
           if (text === null) return 'This page was blocked because it tried to give instructions to the assistant. Use another source.';
           return fenceUntrusted('page', text);
         } catch (error) {
+          turn.steps.push({ tool: 'read_web_page', status: 'failed', input: new URL(checked.value).hostname, results: [] });
           return unavailable('Reading the page', 'read_web_page', error);
         }
       },
@@ -112,9 +134,9 @@ export class ChatAgentService {
     return { webSearch, readWebPage };
   }
 
-  async reply(user: ChatUser, messages: ChatMessage[]): Promise<{ reply: string; sources: ChatSource[] }> {
+  async reply(user: ChatUser, messages: ChatMessage[]): Promise<{ reply: string; sources: ChatSource[]; steps: ChatStep[] }> {
     const org = await this.prisma.organization.findUniqueOrThrow({ where: { id: user.orgId }, select: { aiGuardrails: true } });
-    const turn: Turn = { user, config: resolveGuardrails(org.aiGuardrails), hits: new Map() };
+    const turn: Turn = { user, config: resolveGuardrails(org.aiGuardrails), hits: new Map(), steps: [] };
     const tools = this.buildTools(turn);
 
     const text = this.llm.stubbed ? await this.stubReply(tools.webSearch, messages) : await this.runAgent(tools, turn.config, messages);
@@ -122,7 +144,7 @@ export class ChatAgentService {
     const { text: reply, removed } = redactUnknownLinks(text, new Set(turn.hits.keys()), turn.config.unknownLinks);
     if (removed > 0) await this.events.record(user.orgId, user.userId, 'reply', 'unknown_link_removed', `${removed} link${removed === 1 ? '' : 's'}`);
     const sources = [...turn.hits.values()].filter((hit) => reply.includes(hit.url) || reply.includes(normalizeUrl(hit.url) ?? '')).map(({ title, url }) => ({ title, url }));
-    return { reply, sources };
+    return { reply, sources, steps: turn.steps };
   }
 
   private async runAgent({ webSearch, readWebPage }: ReturnType<ChatAgentService['buildTools']>, config: GuardrailConfig, messages: ChatMessage[]): Promise<string> {
@@ -148,7 +170,7 @@ export class ChatAgentService {
   // uses a tool only when it needs one, and exercises the whole guarded tool path.
   private async stubReply(webSearch: ReturnType<ChatAgentService['buildTools']>['webSearch'], messages: ChatMessage[]): Promise<string> {
     const last = messages.filter((m) => m.role === 'user').at(-1)?.content ?? '';
-    if (!/\b(search|look\s?up|sources?|google)\b/i.test(last)) return 'Thanks. Who are the learners, and what should they be able to do after the course?';
+    if (!/\b(search|look\s?up|sources?|google)\b/i.test(last)) return STUB_FOLLOW_UPS[(messages.filter((m) => m.role === 'user').length - 1) % STUB_FOLLOW_UPS.length];
     const found = String(await webSearch.invoke({ query: last.replace(/\b(please\s+)?(search|look\s?up|google)( the web)?( for)?\b/gi, '').trim().slice(0, 200) }));
     const first = /\n(https:\/\/\S+)\n/.exec(found)?.[1];
     return first ? `Stub reply. The first source I found is ${first}` : `Stub reply. ${found.split('\n')[0]}`;

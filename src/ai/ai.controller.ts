@@ -87,7 +87,7 @@ export class AiController {
     }
     await this.usage.consume(user.orgId, 'chat');
     try {
-      if (!webSearch) return { reply: await this.llm.chat(dto.messages), sources: [] };
+      if (!webSearch) return { reply: await this.llm.chat(dto.messages), sources: [], steps: [] };
       return await this.chatAgent.reply({ orgId: user.orgId, userId: user.id }, dto.messages);
     } catch {
       throw apiError(502, 'ai_unavailable', 'The AI service did not answer. Try again.');

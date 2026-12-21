@@ -65,6 +65,7 @@ describe('ChatAgentService', () => {
     expect(result.reply).toContain('[link removed]');
     expect(record).toHaveBeenCalledWith('org1', 'user1', 'reply', 'unknown_link_removed', '1 link');
     expect(result.sources).toEqual([{ title: HIT.title, url: HIT.url }]);
+    expect(result.steps).toEqual([{ tool: 'web_search', status: 'done', input: 'AI Act training', results: [{ title: HIT.title, url: HIT.url }] }]);
   });
 
   it('does not send personal data to the search service, and logs who tried', async () => {
@@ -73,6 +74,7 @@ describe('ChatAgentService', () => {
     expect(search).not.toHaveBeenCalled();
     expect(result.reply).toBe('Done.');
     expect(record).toHaveBeenCalledWith('org1', 'user1', 'web_search', 'email', 'news about [email]');
+    expect(result.steps).toEqual([{ tool: 'web_search', status: 'blocked', input: '', results: [] }]);
   });
 
   it('refuses a word the company blocked', async () => {
