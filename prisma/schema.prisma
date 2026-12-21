@@ -265,6 +265,8 @@ enum LessonContentType {
   acknowledgement
   // Accordion, flashcards or timeline. contentJson: { kind, ... } (see courses/block-content.ts).
   interactive
+  // Questions that answer at once and never grade or gate the lesson. contentJson: { questions } like a quiz.
+  practice
 }
 
 // A lesson is just an ordered title/container now — its actual content

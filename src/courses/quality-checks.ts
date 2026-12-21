@@ -26,13 +26,13 @@ export function qualityChecks(course: CourseTree): QualityCheck[] {
   let firstWithoutExplanation: string | null = null;
   for (const lesson of lessons) {
     for (const block of lesson.blocks) {
-      if (block.type !== 'quiz') continue;
+      if (block.type !== 'quiz' && block.type !== 'practice') continue;
       const questions = isQuizContent(block.contentJson) ? block.contentJson.questions : [];
       if (questions.length === 0) {
         checks.push({ id: `chk_noquestions_${block.id}`, severity: 'blocker', message: `Quiz "${lesson.title}" has no questions. Add one or remove the quiz.`, lessonId: lesson.id });
       }
       questions.forEach((q, i) => {
-        quizQuestions++;
+        if (block.type === 'quiz') quizQuestions++;
         if (!hasAnswerKey(q)) {
           checks.push({ id: `chk_correct_${q.id}`, severity: 'blocker', message: `Quiz has no correct answer marked in question ${i + 1}. Fix it before publishing.`, lessonId: lesson.id });
         }

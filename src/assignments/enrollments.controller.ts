@@ -107,6 +107,19 @@ export class EnrollmentsController {
     return this.assignments.answerQuestion(user.id, id, lessonId, blockId, dto);
   }
 
+  // Immediate feedback inside a practice block. Nothing is graded or stored.
+  @Post('enrollments/:id/lessons/:lessonId/blocks/:blockId/practice-answer')
+  @HttpCode(200)
+  practiceAnswer(
+    @CurrentUser() user: CurrentUserPayload,
+    @Param('id') id: string,
+    @Param('lessonId') lessonId: string,
+    @Param('blockId') blockId: string,
+    @Body() dto: AnswerQuestionDto,
+  ) {
+    return this.assignments.practiceAnswer(user.id, id, lessonId, blockId, dto);
+  }
+
   @Get('enrollments/:id/lessons/:lessonId/note')
   getNote(@CurrentUser() user: CurrentUserPayload, @Param('id') id: string, @Param('lessonId') lessonId: string) {
     return this.assignments.getNote(user.id, id, lessonId);

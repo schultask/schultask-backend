@@ -223,3 +223,17 @@ export function hasAnswerKey(question: GradedQuestion): boolean {
   const correct = correctOptionIds(question);
   return correct.length > 0 && correct.every((id) => optionIds.has(id));
 }
+
+// The feedback a learner gets right after answering one question: whether it was right, the right answer
+// and the explanation. A quiz shows it once the learner has passed or used every attempt, a practice block at once.
+export function answerFeedback(question: GradedQuestion & { id: string; explanation?: string }, answer: Answer | undefined) {
+  return {
+    questionId: question.id,
+    correct: isQuestionCorrect(question, answer),
+    correctOptionIds: correctOptionIds(question),
+    correctAnswerText: correctAnswerText(question),
+    // Where the right area is, for a hotspot question, so the learner can see it after answering.
+    ...(question.type === 'hotspot' ? { regions: question.regions } : {}),
+    explanation: question.explanation ?? '',
+  };
+}

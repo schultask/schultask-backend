@@ -1,3 +1,4 @@
+import { practiceFeedback } from './learner-course';
 import { correctAnswerText, givenAnswerText, hasAnswerKey, isGraded, isQuestionCorrect, learnerQuestion, personalityOutcome, recordedAnswer, type GradedQuestion } from './grading';
 
 const options = [
@@ -195,5 +196,19 @@ describe('questions without a right answer', () => {
     expect(personalityOutcome([personality, second], { p1: 'a', p2: 'a' })).toBe('Planner');
     expect(personalityOutcome([personality, second], { p1: 'b', p2: 'a' })).toBe('Improviser');
     expect(personalityOutcome([personality], {})).toBeNull();
+  });
+});
+
+describe('practice feedback', () => {
+  const content = { questions: [{ id: 'q1', type: 'single', prompt: 'P', options: [{ id: 'a', text: 'A' }, { id: 'b', text: 'B' }], correctOptionId: 'b', explanation: 'Because B.' }] };
+
+  it('tells at once whether the answer is right and why', () => {
+    expect(practiceFeedback(content, { questionId: 'q1', answer: 'b' })).toMatchObject({ correct: true, explanation: 'Because B.', correctOptionIds: ['b'] });
+    expect(practiceFeedback(content, { questionId: 'q1', answer: 'a' })).toMatchObject({ correct: false, correctOptionIds: ['b'] });
+  });
+
+  it('refuses a question that is not in the block', () => {
+    expect(() => practiceFeedback(content, { questionId: 'nope', answer: 'a' })).toThrow('Question not found');
+    expect(() => practiceFeedback({}, { questionId: 'q1', answer: 'a' })).toThrow('Question not found');
   });
 });

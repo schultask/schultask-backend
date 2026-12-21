@@ -11,7 +11,7 @@ import { CreateAssignmentDto } from './dto/create-assignment.dto';
 import { SubmitQuizDto } from './dto/submit-quiz.dto';
 import { courseTreeInclude, cycleStarts, loadLearnerActivity } from './learner-activity';
 import { AnswerQuestionDto } from './dto/answer-question.dto';
-import { correctAnswerText, correctOptionIds, givenAnswerText, isGraded, isQuestionCorrect, learnerQuestion, personalityOutcome, recordedAnswer } from './grading';
+import { answerFeedback, correctAnswerText, givenAnswerText, isGraded, isQuestionCorrect, learnerQuestion, personalityOutcome, recordedAnswer } from './grading';
 import { apiError } from '../common/api-error';
 import { AuditService } from '../audit/audit.service';
 import { GrantQuizAttemptsDto } from './dto/grant-quiz-attempts.dto';
@@ -23,6 +23,7 @@ import {
   isQuizContent,
   learnerProgress,
   lessonMinSeconds,
+  practiceFeedback,
   minimumTimeLeft,
   QuizContent,
   quizAccess,
@@ -299,7 +300,7 @@ export class AssignmentsService {
           lessons: module.lessons.map((lesson) => ({
             ...lesson,
             blocks: lesson.blocks.map((block) => {
-              if (block.type !== 'quiz' || !isQuizContent(block.contentJson)) return block;
+              if ((block.type !== 'quiz' && block.type !== 'practice') || !isQuizContent(block.contentJson)) return block;
               return {
                 ...block,
                 contentJson: {
@@ -394,15 +395,16 @@ export class AssignmentsService {
     if (!quizAccess(attemptsMade, passed > 0, await this.attemptLimit(this.prisma, enrollmentId, blockId, content, since)).canSeeAnswers) {
       throw apiError(HttpStatus.CONFLICT, 'quiz_not_finished', 'The answers show after you pass the quiz or use all your attempts.');
     }
-    return {
-      questionId: question.id,
-      correct: isQuestionCorrect(question, dto.answer),
-      correctOptionIds: correctOptionIds(question),
-      correctAnswerText: correctAnswerText(question),
-      // Where the right area is, for a hotspot question, so the learner can see it after answering.
-      ...(question.type === 'hotspot' ? { regions: question.regions } : {}),
-      explanation: question.explanation ?? '',
-    };
+    return answerFeedback(question, dto.answer);
+  }
+
+  // Feedback inside a practice block. Nothing is stored and nothing is limited, so the learner can try again.
+  async practiceAnswer(userId: string, enrollmentId: string, lessonId: string, blockId: string, dto: AnswerQuestionDto) {
+    const enrollment = await this.prisma.enrollment.findFirst({ where: { id: enrollmentId, userId }, select: { courseId: true } });
+    if (!enrollment) throw new NotFoundException('Enrollment not found');
+    const block = await this.prisma.lessonBlock.findFirst({ where: { id: blockId, lessonId, type: 'practice', lesson: { module: { courseId: enrollment.courseId } } } });
+    if (!block) throw new NotFoundException('Block not found');
+    return practiceFeedback(block.contentJson, dto);
   }
 
   async submitQuiz(

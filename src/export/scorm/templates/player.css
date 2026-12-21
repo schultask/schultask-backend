@@ -261,3 +261,9 @@ body {
 .st-selfcheck summary { cursor: pointer; font-weight: 600; }
 .st-selfcheck p { margin: 8px 0 0; }
 .st-cards { padding-left: 1.4em; }
+
+.st-practice .st-quiz-question { margin: 12px 0; padding: 14px 16px; background: #fff; border: 1px solid #e3e3e0; border-radius: 12px; }
+.st-feedback { margin-top: 8px; padding: 8px 12px; border-radius: 8px; }
+.st-feedback:empty { display: none; }
+.st-feedback.pass { background: #e8f6ee; color: #14633a; }
+.st-feedback.fail { background: #fdecec; color: #8a1f1f; }

@@ -27,7 +27,7 @@ export function exportLessonBlocks(blocks: ExportBlockRow[], assets: ExportAsset
   const exported = blocks.map((block) => exportBlock(block, assets));
   const imagePath = new Map(exported.filter((b) => b.type === 'image').map((b) => [b.id as string, b.assetPath as string | undefined]));
   for (const block of exported) {
-    if (block.type !== 'quiz') continue;
+    if (block.type !== 'quiz' && block.type !== 'practice') continue;
     block.questions = (block.questions as Record<string, unknown>[]).map((q) => (q && q.type === 'hotspot' ? { ...q, imageAssetPath: imagePath.get(String(q.imageBlockId)) } : q));
   }
   return exported;
@@ -50,6 +50,7 @@ export function exportBlock(block: ExportBlockRow, assets: ExportAsset[]): Recor
         items: Array.isArray(json.items) ? json.items : undefined,
       };
     case 'quiz':
+    case 'practice':
       return {
         ...base,
         questions: Array.isArray(json.questions) ? json.questions : [],

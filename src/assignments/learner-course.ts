@@ -1,4 +1,6 @@
+import { NotFoundException } from '@nestjs/common';
 import type { Course, Lesson, LessonBlock, Module } from '@prisma/client';
+import { answerFeedback } from './grading';
 
 // Everything the learner UI shows about a course that is derived rather than
 // stored: card facts, per-lesson status, locking, the next lesson. Pure
@@ -63,6 +65,13 @@ export function quizMaxAttempts(content: QuizContent) {
 
 export function isQuizContent(value: unknown): value is QuizContent {
   return !!value && typeof value === 'object' && Array.isArray((value as { questions?: unknown }).questions);
+}
+
+// The feedback for one question of a practice block, for a learner and for an author's preview.
+export function practiceFeedback(content: unknown, dto: { questionId: string; answer: string | string[] }) {
+  const question = isQuizContent(content) ? content.questions.find((q) => q.id === dto.questionId) : undefined;
+  if (!question) throw new NotFoundException('Question not found');
+  return answerFeedback(question, dto.answer);
 }
 
 function quizOf(lesson: LessonWithBlocks) {

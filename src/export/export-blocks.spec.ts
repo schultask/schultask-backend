@@ -45,4 +45,10 @@ describe('exportBlock', () => {
     expect(exportBlock(row('text', null), [])).toMatchObject({ body: '' });
     expect(exportBlock(row('quiz', {}), [])).toMatchObject({ questions: [] });
   });
+
+  it('exports a practice block with its questions and no pass mark', () => {
+    const out = exportBlock(row('practice', { questions: [{ id: 'q1', type: 'single', prompt: 'P', options: [], correctOptionId: 'a' }] }), []);
+    expect(out).toMatchObject({ type: 'practice', questions: [{ id: 'q1' }] });
+    expect(out.passingScorePct).toBeUndefined();
+  });
 });

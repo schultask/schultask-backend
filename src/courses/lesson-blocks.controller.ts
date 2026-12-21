@@ -35,6 +35,8 @@ const MAX_BLOCK_MEDIA_BYTES = 25 * 1024 * 1024;
 
 // A lesson's actual content — scoped one level below lessons: module ->
 // course -> ability, same pattern LessonsController uses.
+import { AnswerQuestionDto } from '../assignments/dto/answer-question.dto';
+
 @Controller('modules/:moduleId/lessons/:lessonId/blocks')
 @UseGuards(JwtAuthGuard, AbilityGuard)
 @UseInterceptors(PublishedCourseAuditInterceptor)
@@ -50,6 +52,20 @@ export class LessonBlocksController {
     @Body() dto: CreateBlockDto,
   ) {
     return this.courses.createBlock(req.ability, moduleId, lessonId, dto);
+  }
+
+  // The author's preview of a practice block. It answers like the learner route, without an enrollment.
+  @Post(':blockId/practice-answer')
+  @HttpCode(200)
+  @CheckAbility('update', 'Course')
+  practiceAnswer(
+    @Req() req: AbilityRequest,
+    @Param('moduleId') moduleId: string,
+    @Param('lessonId') lessonId: string,
+    @Param('blockId') blockId: string,
+    @Body() dto: AnswerQuestionDto,
+  ) {
+    return this.courses.practiceAnswer(req.ability, moduleId, lessonId, blockId, dto);
   }
 
   // Declared before `:blockId` — a literal segment must be registered ahead

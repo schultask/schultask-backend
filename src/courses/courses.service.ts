@@ -1,3 +1,5 @@
+import { practiceFeedback } from '../assignments/learner-course';
+import { AnswerQuestionDto } from '../assignments/dto/answer-question.dto';
 import { BadRequestException, HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
 import { accessibleBy } from '@casl/prisma';
 import { CourseStatus, Prisma } from '@prisma/client';
@@ -259,6 +261,13 @@ export class CoursesService {
   private assertContentValid(type: string, contentJson: unknown) {
     const problem = blockContentProblem(type, contentJson);
     if (problem) throw apiError(HttpStatus.BAD_REQUEST, 'block_content_invalid', problem);
+  }
+
+  async practiceAnswer(ability: AppAbility, moduleId: string, lessonId: string, blockId: string, dto: AnswerQuestionDto) {
+    await this.findLessonOrThrow(ability, moduleId, lessonId, 'update');
+    const block = await this.prisma.lessonBlock.findFirst({ where: { id: blockId, lessonId, type: 'practice' } });
+    if (!block) throw new NotFoundException('Block not found');
+    return practiceFeedback(block.contentJson, dto);
   }
 
   async createBlock(ability: AppAbility, moduleId: string, lessonId: string, dto: CreateBlockDto) {

@@ -314,6 +314,8 @@
         return renderInteractive(block.content || {});
       case "quiz":
         return renderQuiz(lesson, block);
+      case "practice":
+        return renderPractice(block);
       default:
         return '<p class="st-empty">No content.</p>';
     }
@@ -597,6 +599,51 @@
     return html;
   }
 
+  // The right answer in words, for the feedback of a practice question.
+  function rightAnswerText(q) {
+    function textOf(id) {
+      var o = (q.options || []).filter(function (x) { return x.id === id; })[0];
+      return o ? o.text : "";
+    }
+    if (q.type === "multiple") return (q.correctOptionIds || []).map(textOf).join(", ");
+    if (q.type === "fill_blank") return (q.blanks || []).map(function (b) { return b[0]; }).join("; ");
+    if (q.type === "text") return (q.acceptedAnswers || [])[0] || "";
+    if (q.type === "numeric") return String(q.numericAnswer);
+    if (q.type === "match") return (q.pairs || []).map(function (p) { return p.left + " = " + textOf(p.correctOptionId); }).join("; ");
+    if (q.type === "order") return (q.options || []).map(function (o) { return o.text; }).join(", ");
+    return textOf(q.correctOptionId);
+  }
+
+  // A practice block answers at once and keeps nothing, so it needs no form and no stored result.
+  function renderPractice(block) {
+    var questions = (block.questions || []).filter(isGraded);
+    if (questions.length === 0) return '<p class="st-empty">No practice questions.</p>';
+    var html = '<div class="st-practice" data-block-id="' + escapeHtml(block.id) + '">';
+    questions.forEach(function (q, qi) {
+      html += '<div class="st-quiz-question" data-question-id="' + escapeHtml(q.id) + '">' + renderQuestion(block, q, qi);
+      html += '<button type="button" class="st-btn st-check">Check answer</button><div class="st-feedback" role="status"></div></div>';
+    });
+    return html + "</div>";
+  }
+
+  function wirePractice(lesson) {
+    var buttons = document.querySelectorAll(".st-practice .st-check");
+    Array.prototype.forEach.call(buttons, function (button) {
+      button.addEventListener("click", function () {
+        var box = button.parentNode;
+        var blockId = box.parentNode.getAttribute("data-block-id");
+        var block = (lesson.blocks || []).filter(function (b) { return b.id === blockId; })[0];
+        var q = block && (block.questions || []).filter(function (x) { return x.id === box.getAttribute("data-question-id"); })[0];
+        if (!q) return;
+        var ok = isQuestionCorrect(q, readAnswer(box, block, q));
+        var feedback = box.querySelector(".st-feedback");
+        feedback.className = "st-feedback " + (ok ? "pass" : "fail");
+        feedback.innerHTML = "<strong>" + (ok ? "Correct." : "Not quite.") + "</strong>" + (ok ? "" : " Right answer: " + escapeHtml(rightAnswerText(q)) + ".") + (q.explanation ? " " + escapeHtml(q.explanation) : "");
+        button.textContent = "Try again";
+      });
+    });
+  }
+
   // Every quiz block in the active lesson gets its own form and its own
   // submit handler, scoped by data-block-id — a lesson can hold more than
   // one quiz block now, so wiring "the" quiz form (singular) isn't enough.
@@ -691,7 +738,10 @@
     var lesson = allLessons.filter(function (l) {
       return l.id === activeLessonId;
     })[0];
-    if (lesson) wireQuizzes(lesson);
+    if (lesson) {
+      wireQuizzes(lesson);
+      wirePractice(lesson);
+    }
     wireInteractions();
   }
 
