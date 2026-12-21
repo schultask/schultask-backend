@@ -18,7 +18,9 @@ const FINAL_QUIZ_PASS_MARK = 80;
 const LESSON_CONCURRENCY = 3;
 const FAILED_MESSAGE = 'The AI service did not answer. Your brief is saved.';
 
-export type DraftJobData = { orgId: string; courseId: string; userId: string; moduleCount: number; ctx: Omit<DraftContext, 'sourceText'>; attachmentIds: string[] };
+// 'outline' stops after the outline for the author to approve, and 'write' writes the lessons of an approved outline.
+export type DraftMode = 'full' | 'outline' | 'write';
+export type DraftJobData = { orgId: string; courseId: string; userId: string; moduleCount: number; ctx: Omit<DraftContext, 'sourceText' | 'sourceDocs'>; attachmentIds: string[]; mode?: DraftMode };
 
 type LessonState = 'queued' | 'writing' | 'ready' | 'failed';
 type StageKey = 'reading_brief' | 'outlining' | 'writing_lessons' | 'creating_quiz' | 'checking';
@@ -66,10 +68,24 @@ export class AiDraftService {
       moduleCount: dto.moduleCount,
       ctx: { brief, audience: dto.audience?.trim() || 'All employees', language: dto.language, tone: dto.tone },
       attachmentIds,
+      mode: dto.reviewOutline ? 'outline' : 'full',
     };
     const job = await this.queue.add('draft', data, { removeOnComplete: { age: 86400 }, removeOnFail: { age: 86400 } });
     await this.prisma.course.update({ where: { id: course.id }, data: { aiJobId: job.id } });
     return { jobId: job.id, courseId: course.id };
+  }
+
+  // Writes the lessons of an outline the author has approved. The brief and the documents were kept for this.
+  async writeApproved(user: { id: string; orgId: string }, courseId: string) {
+    const course = await this.prisma.course.findFirst({ where: { id: courseId, orgId: user.orgId }, select: { status: true, aiJobId: true, aiDraft: true } });
+    if (!course) throw apiError(404, 'course_not_found', 'Course not found');
+    const saved = course.aiDraft as Pick<DraftJobData, 'ctx' | 'moduleCount' | 'attachmentIds'> | null;
+    if (!saved || course.status !== 'draft') throw apiError(409, 'no_outline_waiting', 'This course has no outline waiting to be written.');
+    if (course.aiJobId) throw apiError(409, 'draft_running', 'The AI is already writing this course.');
+    const data: DraftJobData = { orgId: user.orgId, courseId, userId: user.id, moduleCount: saved.moduleCount, ctx: saved.ctx, attachmentIds: saved.attachmentIds, mode: 'write' };
+    const job = await this.queue.add('draft', data, { removeOnComplete: { age: 86400 }, removeOnFail: { age: 86400 } });
+    await this.prisma.course.update({ where: { id: courseId }, data: { aiJobId: job.id } });
+    return { jobId: job.id, courseId };
   }
 
   // Drafts an existing, unpublished course again. The job clears the old modules first, so the course is only
@@ -108,7 +124,8 @@ export class AiDraftService {
   }
 
   async run(job: Job<DraftJobData>) {
-    const { orgId, courseId, ctx, moduleCount, attachmentIds } = job.data;
+    const { orgId, courseId, ctx, moduleCount, attachmentIds, mode = 'full' } = job.data;
+    let succeeded = false;
     const controller = new AbortController();
     const signal = controller.signal;
     this.running.set(job.id!, controller);
@@ -130,7 +147,8 @@ export class AiDraftService {
 
     try {
       // start() made the course empty, so modules here are from an attempt that was interrupted (a restart) and is now re-run.
-      await this.prisma.module.deleteMany({ where: { courseId } });
+      // An approved outline is the author's own work and is never cleared.
+      if (mode !== 'write') await this.prisma.module.deleteMany({ where: { courseId } });
       stage('reading_brief', 'active');
       await publish();
       const attachments = await this.prisma.aiAttachment.findMany({ where: { id: { in: attachmentIds }, orgId }, select: { text: true, filename: true } });
@@ -138,17 +156,34 @@ export class AiDraftService {
       stage('reading_brief', 'done');
       progressPct = 5;
 
-      stage('outlining', 'active');
-      await publish();
-      let drafted;
-      try {
-        drafted = await this.llm.draftOutline(full, moduleCount, signal);
-      } catch (err) {
-        this.throwIfCancelled(signal);
-        this.logger.warn(`Outline failed for course ${courseId}: ${(err as Error).message}`);
-        throw new Error(FAILED_MESSAGE);
+      let title: string;
+      let created: { id: string; title: string; lessons: { id: string; title: string }[] }[];
+      let quizLessonId: string | null;
+      if (mode === 'write') {
+        // The author may have renamed, moved, added or removed lessons. What is in the course now is what gets written.
+        const course = await this.prisma.course.findUniqueOrThrow({
+          where: { id: courseId },
+          select: { title: true, modules: { orderBy: { sortOrder: 'asc' }, select: { id: true, title: true, lessons: { orderBy: { sortOrder: 'asc' }, select: { id: true, title: true, blocks: { select: { type: true } } } } } } },
+        });
+        title = course.title;
+        created = course.modules;
+        quizLessonId = course.modules.flatMap((m) => m.lessons).find((l) => l.blocks.some((b) => b.type === 'quiz'))?.id ?? null;
+        stage('outlining', 'done');
+      } else {
+        stage('outlining', 'active');
+        await publish();
+        let drafted;
+        try {
+          drafted = await this.llm.draftOutline(full, moduleCount, signal);
+        } catch (err) {
+          this.throwIfCancelled(signal);
+          this.logger.warn(`Outline failed for course ${courseId}: ${(err as Error).message}`);
+          throw new Error(FAILED_MESSAGE);
+        }
+        title = drafted.title.trim().slice(0, 120);
+        created = await this.saveOutline(courseId, title, drafted.modules.slice(0, moduleCount));
+        quizLessonId = created.at(-1)?.lessons.at(-1)?.id ?? null;
       }
-      const created = await this.saveOutline(courseId, drafted.title.trim().slice(0, 120), drafted.modules.slice(0, moduleCount));
       outline = created.map((m) => ({
         moduleId: m.id,
         title: m.title,
@@ -160,8 +195,16 @@ export class AiDraftService {
       progressPct = 15;
       await publish();
 
-      // The final quiz is the last lesson of the last module; it is not written like the others.
-      const quizLesson = outline.at(-1)!.lessons.at(-1)!;
+      if (mode === 'outline') {
+        // Keep what the lessons will need. The author changes the outline, then asks for the lessons.
+        await this.prisma.course.update({ where: { id: courseId }, data: { aiDraft: { ctx, moduleCount, attachmentIds } as unknown as Prisma.InputJsonValue } });
+        progressPct = 100;
+        await publish();
+        return { courseId };
+      }
+
+      // The final quiz is not written like the other lessons.
+      const quizLesson = outline.flatMap((m) => m.lessons).find((l) => l.lessonId === quizLessonId);
       const tasks = outline.flatMap((m) => m.lessons.filter((l) => l !== quizLesson).map((l) => ({ module: m, lesson: l })));
       const titles = tasks.map((t) => t.lesson.title);
       const texts: string[] = [];
@@ -178,7 +221,7 @@ export class AiDraftService {
           module.state = 'writing';
           await publish();
           try {
-            const written = await this.llm.writeLesson(full, drafted.title, module.title, lesson.title, titles, signal);
+            const written = await this.llm.writeLesson(full, title, module.title, lesson.title, titles, signal);
             await this.saveLesson(lesson.lessonId!, written.blocks, written.estimatedMinutes);
             texts[taskIndex] = `Lesson ${taskIndex + 1}: ${lesson.title}\n${written.text}`;
             lesson.state = 'ready';
@@ -199,22 +242,24 @@ export class AiDraftService {
       stage('writing_lessons', 'done', `${tasks.length} lessons`);
 
       stage('creating_quiz', 'active');
-      quizLesson.state = 'writing';
-      progressPct = 88;
-      etaSeconds = null;
-      await publish();
-      try {
-        const written = await this.llm.writeQuiz(full, drafted.title, texts.filter(Boolean), FINAL_QUIZ_QUESTIONS, signal);
-        // The model names the lesson a question tests by its number. Stored as the lesson id, so the course can check coverage.
-        const questions = written.map(({ lessonNumber, ...q }) => (lessonNumber !== undefined && tasks[lessonNumber - 1] ? { ...q, lessonId: tasks[lessonNumber - 1].lesson.lessonId } : q));
-        await this.saveQuiz(quizLesson.lessonId!, questions);
-        quizLesson.state = 'ready';
-      } catch (err) {
-        this.throwIfCancelled(signal);
-        this.logger.warn(`Quiz failed in course ${courseId}: ${(err as Error).message}`);
-        quizLesson.state = 'failed';
+      if (quizLesson) {
+        quizLesson.state = 'writing';
+        progressPct = 88;
+        etaSeconds = null;
+        await publish();
+        try {
+          const written = await this.llm.writeQuiz(full, title, texts.filter(Boolean), FINAL_QUIZ_QUESTIONS, signal);
+          // The model names the lesson a question tests by its number. Stored as the lesson id, so the course can check coverage.
+          const questions = written.map(({ lessonNumber, ...q }) => (lessonNumber !== undefined && tasks[lessonNumber - 1] ? { ...q, lessonId: tasks[lessonNumber - 1].lesson.lessonId } : q));
+          await this.saveQuiz(quizLesson.lessonId!, questions);
+          quizLesson.state = 'ready';
+        } catch (err) {
+          this.throwIfCancelled(signal);
+          this.logger.warn(`Quiz failed in course ${courseId}: ${(err as Error).message}`);
+          quizLesson.state = 'failed';
+        }
       }
-      outline.at(-1)!.state = 'ready';
+      outline.forEach((m) => (m.state = 'ready'));
       stage('creating_quiz', 'done');
 
       stage('checking', 'active');
@@ -222,7 +267,7 @@ export class AiDraftService {
       await publish();
       // A second reading as a strict reviewer. It only adds notes, so a failure here costs nothing.
       try {
-        const found = await this.llm.reviewLessons(full, drafted.title, texts.filter(Boolean), tasks.length, signal);
+        const found = await this.llm.reviewLessons(full, title, texts.filter(Boolean), tasks.length, signal);
         // The model names a lesson by the number in its label, which is its place in the course. A lesson that failed to write has no text.
         await this.saveNotes(found.filter((n) => texts[n.lessonNumber - 1]).map((n) => ({ lessonId: tasks[n.lessonNumber - 1].lesson.lessonId!, note: n.note })));
       } catch (err) {
@@ -235,6 +280,8 @@ export class AiDraftService {
       progressPct = 100;
       etaSeconds = 0;
       await publish();
+      if (mode === 'write') await this.prisma.course.update({ where: { id: courseId }, data: { aiDraft: Prisma.DbNull } });
+      succeeded = true;
       return { courseId };
     } catch (err) {
       this.throwIfCancelled(signal);
@@ -242,7 +289,8 @@ export class AiDraftService {
     } finally {
       this.running.delete(job.id!);
       await this.clearRunning(courseId, job.id);
-      await this.prisma.aiAttachment.deleteMany({ where: { id: { in: attachmentIds }, orgId } });
+      // Documents wait for the lessons while an outline waits for approval, and for a retry when writing it failed.
+      if (mode === 'full' || (mode === 'write' && succeeded)) await this.prisma.aiAttachment.deleteMany({ where: { id: { in: attachmentIds }, orgId } });
     }
   }
 

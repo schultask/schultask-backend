@@ -73,6 +73,8 @@ export class StudioService {
       status: course.status,
       version: course.version,
       aiGenerated: course.aiGenerated,
+      // True while the outline waits for the author to approve it, before any lesson is written.
+      outlineApproval: course.aiDraft !== null && !course.aiJobId,
       reviewedLessonCount: lessons.filter((l) => l.reviewedAt).length,
       lessonCount: lessons.length,
       modules: course.modules,

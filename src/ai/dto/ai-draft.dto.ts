@@ -1,4 +1,4 @@
-import { ArrayMaxSize, IsArray, IsIn, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min } from 'class-validator';
 
 export class AiDraftDto {
   @IsString()
@@ -14,6 +14,11 @@ export class AiDraftDto {
   @Min(1)
   @Max(8)
   moduleCount!: number;
+
+  // Stop after the outline, so the author can change it before any lesson is written.
+  @IsOptional()
+  @IsBoolean()
+  reviewOutline?: boolean;
 
   @IsIn(['de', 'en'])
   language!: 'de' | 'en';
