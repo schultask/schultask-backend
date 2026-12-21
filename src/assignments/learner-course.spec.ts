@@ -1,4 +1,6 @@
-import { completionBlocker, CourseTree, enrollmentProgress, quizAccess, quizAttemptLimit, quizMaxAttempts } from './learner-course';
+import {
+  lessonMinSeconds,
+  minimumTimeLeft, completionBlocker, CourseTree, enrollmentProgress, quizAccess, quizAttemptLimit, quizMaxAttempts } from './learner-course';
 
 // Requirement FA2.1.7: the server applies the completion rule, so a direct
 // call cannot complete a lesson whose rule is not fulfilled.
@@ -113,5 +115,31 @@ describe('quizAttemptLimit', () => {
   it('opens submitting again once a grant raises the limit', () => {
     expect(quizAccess(3, false, quizAttemptLimit(q(3), 0)).canSubmit).toBe(false);
     expect(quizAccess(3, false, quizAttemptLimit(q(3), 2)).canSubmit).toBe(true);
+  });
+});
+
+describe('minimum time rule', () => {
+  it('sums the text blocks minimums and ignores other blocks and bad values', () => {
+    const blocks = [
+      { type: 'text', contentJson: { body: 'a', minSeconds: 30 } },
+      { type: 'text', contentJson: { body: 'b', minSeconds: 20.9 } },
+      { type: 'text', contentJson: { body: 'c', minSeconds: -5 } },
+      { type: 'text', contentJson: { body: 'd', minSeconds: 'ten' } },
+      { type: 'text', contentJson: null },
+      { type: 'video', contentJson: { minSeconds: 99 } },
+    ];
+    expect(lessonMinSeconds(blocks)).toBe(50);
+  });
+
+  it('caps one block at an hour', () => {
+    expect(lessonMinSeconds([{ type: 'text', contentJson: { minSeconds: 999999 } }])).toBe(3600);
+  });
+
+  it('says how long is left, before and after the time has passed', () => {
+    const opened = new Date('2026-01-01T10:00:00Z');
+    expect(minimumTimeLeft(30, opened, new Date('2026-01-01T10:00:10Z'))).toBe(20);
+    expect(minimumTimeLeft(30, opened, new Date('2026-01-01T10:00:35Z'))).toBe(0);
+    expect(minimumTimeLeft(0, null, new Date())).toBe(0);
+    expect(minimumTimeLeft(30, null, new Date())).toBe(30);
   });
 });

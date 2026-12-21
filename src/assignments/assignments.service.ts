@@ -21,6 +21,8 @@ import {
   enrollmentProgress,
   isQuizContent,
   learnerProgress,
+  lessonMinSeconds,
+  minimumTimeLeft,
   QuizContent,
   QuizQuestion,
   quizAccess,
@@ -531,6 +533,16 @@ export class AssignmentsService {
   // (module order, quizzes passed), writes the events and works out the
   // progress itself; the client sends no percentage and no event. Calling it
   // again for a finished lesson changes nothing.
+  // The learner opened a lesson. Only the first open counts; it starts the clock for the lesson's minimum time.
+  async openLesson(userId: string, enrollmentId: string, lessonId: string) {
+    const owned = await this.prisma.enrollment.findFirst({
+      where: { id: enrollmentId, userId, course: { modules: { some: { lessons: { some: { id: lessonId } } } } } },
+      select: { id: true },
+    });
+    if (!owned) throw new NotFoundException('Lesson not found');
+    await this.prisma.lessonOpening.createMany({ data: [{ enrollmentId, lessonId }], skipDuplicates: true });
+  }
+
   async completeLesson(userId: string, orgId: string, enrollmentId: string, lessonId: string) {
     const owned = await this.prisma.enrollment.findFirst({
       where: { id: enrollmentId, userId },
@@ -555,6 +567,16 @@ export class AssignmentsService {
         }
         if (blocker) {
           throw apiError(HttpStatus.CONFLICT, 'blocks_incomplete', 'Pass the quiz in this lesson first.', { blockIds: blocker.blockIds });
+        }
+        // FA2.1.7 minimum time: measured from the server's record of when the learner opened the lesson.
+        const lessonBlocks = course.modules.flatMap((m) => m.lessons).find((l) => l.id === lessonId)!.blocks;
+        const minSeconds = lessonMinSeconds(lessonBlocks);
+        if (minSeconds > 0) {
+          const opening = await tx.lessonOpening.findUnique({ where: { enrollmentId_lessonId: { enrollmentId, lessonId } } });
+          const remainingSeconds = minimumTimeLeft(minSeconds, opening?.openedAt ?? null, new Date());
+          if (remainingSeconds > 0) {
+            throw apiError(HttpStatus.CONFLICT, 'minimum_time', `Take a little more time with this lesson. You can finish it in ${remainingSeconds} seconds.`, { retryAfterSeconds: remainingSeconds });
+          }
         }
         await tx.learningEvent.create({ data: { orgId, userId, verb: 'lesson_completed', objectType: 'lesson', objectId: lessonId } });
         activity.completed.add(lessonId);

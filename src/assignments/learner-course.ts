@@ -205,3 +205,20 @@ export function certificateInfo(course: CourseTree, completed: boolean) {
 }
 
 export const toIsoDate = (date: Date | null) => (date ? date.toISOString().slice(0, 10) : null);
+
+// FA2.1.7: a text block can ask for a minimum time (contentJson.minSeconds). A lesson asks for the sum of
+// its blocks' minimums, each capped at an hour so a typo cannot lock a lesson for good.
+const MAX_BLOCK_MIN_SECONDS = 3600;
+export function lessonMinSeconds(blocks: { type: string; contentJson: unknown }[]): number {
+  return blocks.reduce((sum, b) => {
+    const seconds = b.type === 'text' ? (b.contentJson as { minSeconds?: unknown } | null)?.minSeconds : 0;
+    return sum + (typeof seconds === 'number' && Number.isFinite(seconds) && seconds > 0 ? Math.min(Math.floor(seconds), MAX_BLOCK_MIN_SECONDS) : 0);
+  }, 0);
+}
+
+// Seconds the learner still has to wait: 0 when the rule is met. A lesson never opened has all of it left.
+export function minimumTimeLeft(minSeconds: number, openedAt: Date | null, now: Date): number {
+  if (minSeconds <= 0) return 0;
+  if (!openedAt) return minSeconds;
+  return Math.max(0, Math.ceil(minSeconds - (now.getTime() - openedAt.getTime()) / 1000));
+}

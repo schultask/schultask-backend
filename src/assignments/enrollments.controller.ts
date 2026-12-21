@@ -40,6 +40,14 @@ export class EnrollmentsController {
     return this.assignments.completeLesson(user.id, user.orgId, id, lessonId);
   }
 
+  // The player calls this when a lesson opens. It records the first open, which starts the clock for a
+  // lesson's minimum time (see completeLesson).
+  @Post('enrollments/:id/lessons/:lessonId/open')
+  @HttpCode(204)
+  async openLesson(@CurrentUser() user: CurrentUserPayload, @Param('id') id: string, @Param('lessonId') lessonId: string) {
+    await this.assignments.openLesson(user.id, id, lessonId);
+  }
+
   // The course player's data source — course + modules + lessons, reached
   // only through the requester's own enrollment. See
   // AssignmentsService.findEnrollmentCourse for why this isn't just

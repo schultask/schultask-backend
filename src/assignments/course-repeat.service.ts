@@ -54,6 +54,7 @@ export class CourseRepeatService {
         if (moved.count === 0) return false;
         await tx.certificate.updateMany({ where: { enrollmentId: e.id }, data: { enrollmentId: null } });
         await tx.blockCompletion.deleteMany({ where: { enrollmentId: e.id } });
+        await tx.lessonOpening.deleteMany({ where: { enrollmentId: e.id } });
         return true;
       });
       if (!done) continue;

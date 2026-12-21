@@ -279,9 +279,10 @@ model Lesson {
   aiWritten       Boolean   @default(false) @map("ai_written")
   reviewedAt      DateTime? @map("reviewed_at")
 
-  module Module        @relation(fields: [moduleId], references: [id], onDelete: Cascade)
-  blocks LessonBlock[]
-  notes  LessonNote[]
+  module   Module          @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+  blocks   LessonBlock[]
+  notes    LessonNote[]
+  openings LessonOpening[]
 
   @@map("lessons")
 }
@@ -410,9 +411,24 @@ model Enrollment {
   certificate      Certificate?
   blockCompletions BlockCompletion[]
   attemptGrants    QuizAttemptGrant[]
+  lessonOpenings   LessonOpening[]
 
   @@unique([userId, courseId])
   @@map("enrollments")
+}
+
+// When a learner first opened a lesson in the current run of a course. The server compares it with the
+// time of the completion call to enforce a block's minimum time (FA2.1.7). Cleared when a course repeats.
+model LessonOpening {
+  enrollmentId String   @map("enrollment_id")
+  lessonId     String   @map("lesson_id")
+  openedAt     DateTime @default(now()) @map("opened_at")
+
+  enrollment Enrollment @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+  lesson     Lesson     @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+
+  @@id([enrollmentId, lessonId])
+  @@map("lesson_openings")
 }
 
 enum LearningEventVerb {
