@@ -9,11 +9,13 @@ import { CoursesService } from './courses.service';
 import { StudioService } from './studio.service';
 import { LessonVersionsService } from './lesson-versions.service';
 import { LessonVersionsController } from './lesson-versions.controller';
+import { CourseSnapshotsService } from './course-snapshots.service';
+import { CourseSnapshotsController } from './course-snapshots.controller';
 
 @Module({
   imports: [CaslModule, UsersModule],
-  controllers: [CoursesController, ModulesController, LessonsController, LessonBlocksController, LessonVersionsController],
-  providers: [CoursesService, StudioService, LessonVersionsService],
-  exports: [CoursesService, LessonVersionsService],
+  controllers: [CoursesController, ModulesController, LessonsController, LessonBlocksController, LessonVersionsController, CourseSnapshotsController],
+  providers: [CoursesService, StudioService, LessonVersionsService, CourseSnapshotsService],
+  exports: [CoursesService, LessonVersionsService, CourseSnapshotsService],
 })
 export class CoursesModule {}

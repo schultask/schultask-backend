@@ -193,42 +193,43 @@ enum Difficulty {
 }
 
 model Course {
-  id                     String         @id @default(uuid())
-  orgId                  String         @map("org_id")
+  id                     String           @id @default(uuid())
+  orgId                  String           @map("org_id")
   title                  String
   description            String?
-  status                 CourseStatus   @default(draft)
-  aiGenerated            Boolean        @default(false) @map("ai_generated")
-  thumbnailKey           String?        @map("thumbnail_key")
+  status                 CourseStatus     @default(draft)
+  aiGenerated            Boolean          @default(false) @map("ai_generated")
+  thumbnailKey           String?          @map("thumbnail_key")
   // Catalogue facts the learner UI shows on every card and on the course
   // hero. Authored in the builder; module/lesson counts and total duration
   // are derived from the content, never stored.
-  category               CourseCategory @default(data_protection)
-  difficulty             Difficulty     @default(beginner)
-  languages              String[]       @default(["en"])
-  topicTags              String[]       @default([]) @map("topic_tags")
-  learningOutcomes       String[]       @default([]) @map("learning_outcomes")
+  category               CourseCategory   @default(data_protection)
+  difficulty             Difficulty       @default(beginner)
+  languages              String[]         @default(["en"])
+  topicTags              String[]         @default([]) @map("topic_tags")
+  learningOutcomes       String[]         @default([]) @map("learning_outcomes")
   // Bumped when published content changes in a way that needs a new
   // certificate; stamped on each certificate.
-  version                Int            @default(1)
+  version                Int              @default(1)
   // Months a certificate stays valid after completion; null = never expires.
-  certificateValidMonths Int?           @default(12) @map("certificate_valid_months")
+  certificateValidMonths Int?             @default(12) @map("certificate_valid_months")
   // Mandatory course repeats this many months after a learner completes it (FA3.1.5). null = never.
-  repeatEveryMonths      Int?           @map("repeat_every_months")
+  repeatEveryMonths      Int?             @map("repeat_every_months")
   // When the course was last published; null while a draft.
-  publishedAt            DateTime?      @map("published_at")
+  publishedAt            DateTime?        @map("published_at")
   // Running AI draft job of this course; cleared when the job ends.
-  aiJobId                String?        @map("ai_job_id")
+  aiJobId                String?          @map("ai_job_id")
   // Set while an AI draft waits for the author to approve its outline: what the job needs to write the lessons later.
-  aiDraft                Json?          @map("ai_draft")
+  aiDraft                Json?            @map("ai_draft")
+  snapshots              CourseSnapshot[]
   // Catalog: the course this one was copied from (company copies), and, on
   // catalog courses themselves, the license terms and when content was last checked.
-  copiedFromId           String?        @map("copied_from_id")
-  licenseTerms           String?        @map("license_terms")
-  reviewedOn             DateTime?      @map("reviewed_on")
-  createdBy              String         @map("created_by")
-  createdAt              DateTime       @default(now()) @map("created_at")
-  updatedAt              DateTime       @updatedAt @map("updated_at")
+  copiedFromId           String?          @map("copied_from_id")
+  licenseTerms           String?          @map("license_terms")
+  reviewedOn             DateTime?        @map("reviewed_on")
+  createdBy              String           @map("created_by")
+  createdAt              DateTime         @default(now()) @map("created_at")
+  updatedAt              DateTime         @updatedAt @map("updated_at")
 
   organization    Organization            @relation(fields: [orgId], references: [id])
   creator         User                    @relation(fields: [createdBy], references: [id])
@@ -302,6 +303,25 @@ model Lesson {
   versions LessonVersion[]
 
   @@map("lessons")
+}
+
+// The whole outline of a draft course (modules, lessons and blocks) as it was before the AI wrote the course again.
+// `tree` keeps the original ids, so a restore needs no id mapping. Only the newest few are kept.
+model CourseSnapshot {
+  id          String   @id @default(uuid())
+  courseId    String   @map("course_id")
+  // Why it was saved: ai_regenerate or restore.
+  reason      String
+  title       String
+  tree        Json
+  moduleCount Int      @map("module_count")
+  lessonCount Int      @map("lesson_count")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  course Course @relation(fields: [courseId], references: [id], onDelete: Cascade)
+
+  @@index([courseId, createdAt])
+  @@map("course_snapshots")
 }
 
 // What a lesson held just before something replaced its blocks (an AI rewrite or a restore), so an author can go back.

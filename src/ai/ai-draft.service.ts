@@ -12,6 +12,7 @@ import { DraftContext, LlmService } from './llm.service';
 import type { BlockDraft } from './lesson-blocks';
 import { AiUsageService } from './ai-usage.service';
 import { LessonVersionsService } from '../courses/lesson-versions.service';
+import { CourseSnapshotsService } from '../courses/course-snapshots.service';
 
 export const MIN_BRIEF_CHARS = 15;
 const FINAL_QUIZ_QUESTIONS = 4;
@@ -43,6 +44,7 @@ export class AiDraftService {
     private readonly llm: LlmService,
     private readonly usage: AiUsageService,
     private readonly versions: LessonVersionsService,
+    private readonly snapshots: CourseSnapshotsService,
   ) {}
 
   async start(user: { id: string; orgId: string }, dto: AiDraftDto) {
@@ -104,6 +106,8 @@ export class AiDraftService {
 
     await this.usage.consume(user.orgId, 'draft');
     await this.prisma.aiDraftLog.create({ data: { orgId: user.orgId, courseId, courseTitle: course.title, createdBy: user.id } });
+    // The job deletes the modules when it starts. The author can still get this outline back.
+    await this.snapshots.snapshot(courseId, 'ai_regenerate');
     const brief = [course.description ?? course.title, request].filter(Boolean).join('\n');
     const data: DraftJobData = {
       orgId: user.orgId,
