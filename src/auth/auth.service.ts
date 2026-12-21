@@ -20,6 +20,11 @@ import { PasswordPolicyService } from './password-policy.service';
 import { SessionService } from './session.service';
 
 const MAX_LOGIN_FAILURES = 5;
+// Failures counted per email alone, from any address. Higher than the per-address
+// limit so one attacker cannot lock a victim out by typing wrong passwords, but
+// still low enough to stop a guesser spread over many addresses.
+const MAX_LOGIN_FAILURES_ANY_IP = 50;
+const loginFailKey = (email: string) => `login-fails:${email.toLowerCase()}`;
 const LOGIN_LOCK_SECONDS = 15 * 60;
 const MAGIC_LINK_TTL_SECONDS = 15 * 60;
 const RESET_TTL_SECONDS = 60 * 60;
@@ -74,10 +79,15 @@ export class AuthService {
     return this.sessions.issue(user.id, user.orgId);
   }
 
-  async login(dto: LoginDto) {
-    const failKey = `login-fail:${dto.email.toLowerCase()}`;
-    const failures = Number(await this.redis.get(failKey)) || 0;
-    if (failures >= MAX_LOGIN_FAILURES) {
+  async login(dto: LoginDto, ip: string) {
+    // One hash per email: field `any` counts failures from every address, field
+    // `ip:<addr>` from one. The per-address field locks the guesser, not the
+    // account owner. The `any` field only trips for a guesser using many
+    // addresses. A single key means one DEL clears both (see resetPassword).
+    const failKey = loginFailKey(dto.email);
+    const ipField = `ip:${ip}`;
+    const [ipFailures, anyFailures] = (await this.redis.hmget(failKey, ipField, 'any')).map((v) => Number(v) || 0);
+    if (ipFailures >= MAX_LOGIN_FAILURES || anyFailures >= MAX_LOGIN_FAILURES_ANY_IP) {
       const retryAfterSeconds = Math.max(await this.redis.ttl(failKey), 1);
       throw apiError(
         HttpStatus.TOO_MANY_REQUESTS,
@@ -92,8 +102,8 @@ export class AuthService {
     if (!user || !valid) {
       // Counted per email string whether or not the account exists, so the
       // lock itself reveals nothing about which emails are registered.
-      const count = await this.redis.incr(failKey);
-      if (count === 1) await this.redis.expire(failKey, LOGIN_LOCK_SECONDS);
+      const results = await this.redis.multi().hincrby(failKey, ipField, 1).hincrby(failKey, 'any', 1).expire(failKey, LOGIN_LOCK_SECONDS, 'NX').exec();
+      const count = Number(results?.[0]?.[1]) || 1;
       throw apiError(
         HttpStatus.UNAUTHORIZED,
         'invalid_credentials',
@@ -171,7 +181,7 @@ export class AuthService {
     // A reset means the old password may be compromised: end every session,
     // including any attacker's, and clear the failed-login lock.
     await this.sessions.revokeAll(user.id);
-    await this.redis.del(`login-fail:${user.email.toLowerCase()}`);
+    await this.redis.del(loginFailKey(user.email));
     return this.sessions.issue(user.id, user.orgId);
   }
 
