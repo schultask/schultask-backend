@@ -13,17 +13,18 @@ export type StructuredLesson = {
   selfCheck: { prompt: string; answer: string };
   takeaways: string[];
   terms: { front: string; back: string }[];
+  explore?: { kind: 'accordion' | 'timeline' | 'none'; items: { title: string; body: string; date: string }[] };
   estimatedMinutes: number;
 };
 
 export type BlockDraft = { type: 'text' | 'interactive'; contentJson: Record<string, unknown> };
 
 // Models sometimes write Markdown even when told not to. Plain fields lose the marks, html fields turn **bold** into <strong>.
-const unmark = (text: string) => text.replace(/\*\*([^*\n]+)\*\*/g, '$1').replace(/__([^_\n]+)__/g, '$1').replace(/^#{1,6}\s+/gm, '');
-const markdownToHtml = (html: string) => html.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>').replace(/^#{1,6}\s+/gm, '');
-const str = (value: unknown, max: number) => (typeof value === 'string' ? unmark(plain(value)).slice(0, max) : '');
+export const unmark = (text: string) => text.replace(/\*\*([^*\n]+)\*\*/g, '$1').replace(/__([^_\n]+)__/g, '$1').replace(/^#{1,6}\s+/gm, '');
+export const markdownToHtml = (html: string) => html.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>').replace(/^#{1,6}\s+/gm, '');
+export const str = (value: unknown, max: number) => (typeof value === 'string' ? unmark(plain(value)).slice(0, max) : '');
 const plain = (html: string) => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
-const escape = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+export const escape = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 export const LESSON_SCHEMA = {
   type: 'object',
@@ -41,9 +42,21 @@ export const LESSON_SCHEMA = {
       type: 'array',
       items: { type: 'object', properties: { front: { type: 'string' }, back: { type: 'string' } }, required: ['front', 'back'], additionalProperties: false },
     },
+    explore: {
+      type: 'object',
+      properties: {
+        kind: { type: 'string', enum: ['accordion', 'timeline', 'none'] },
+        items: {
+          type: 'array',
+          items: { type: 'object', properties: { title: { type: 'string' }, body: { type: 'string' }, date: { type: 'string' } }, required: ['title', 'body', 'date'], additionalProperties: false },
+        },
+      },
+      required: ['kind', 'items'],
+      additionalProperties: false,
+    },
     estimatedMinutes: { type: 'integer' },
   },
-  required: ['goal', 'scenario', 'chunks', 'example', 'selfCheck', 'takeaways', 'terms', 'estimatedMinutes'],
+  required: ['goal', 'scenario', 'chunks', 'example', 'selfCheck', 'takeaways', 'terms', 'explore', 'estimatedMinutes'],
   additionalProperties: false,
 } as const;
 
@@ -55,6 +68,7 @@ export const LESSON_INSTRUCTIONS =
   'example: a worked example with a short title and a plain text walk through of 3 to 5 sentences. ' +
   'selfCheck: one question the learner answers from memory, and the short correct answer. ' +
   'takeaways: three short points to remember. ' +
+  'explore: something the learner opens and clicks through, so the lesson is not only reading. Use kind accordion (3 to 5 items, each a title and a short plain text body, date empty) for categories, types, roles or myth versus fact. Use kind timeline (3 to 6 items, date is a step number or a time, with a title and a short body) for a process or a sequence in time. Use none (empty items) only when neither fits. ' +
   'terms: 3 to 6 term and meaning pairs only when the lesson introduces new vocabulary, otherwise an empty list. ' +
   'Do not use Markdown anywhere, no asterisks and no # signs. Plain text fields hold plain text only. ' +
   'No filler, no repeated sentences, and nothing that is not in the source or the course topic. estimatedMinutes is the reading time.';
@@ -74,6 +88,14 @@ export function lessonBlocks(lesson: StructuredLesson): BlockDraft[] {
   const scenario = str(lesson.scenario, 700);
   if (scenario) blocks.push({ type: 'text', contentJson: { body: `<p>${escape(scenario)}</p>` } });
   for (const { heading, body } of chunks) blocks.push({ type: 'text', contentJson: { heading, body: `<h3>${escape(heading)}</h3>${body}` } });
+
+  const explore = lesson.explore;
+  const entries = (Array.isArray(explore?.items) ? explore.items : []).slice(0, 8).map((i) => ({ title: str(i?.title, 200), body: str(i?.body, 1000), date: str(i?.date, 40) })).filter((i) => i.title && i.body);
+  if (explore?.kind === 'accordion' && entries.length >= 2) {
+    blocks.push({ type: 'interactive', contentJson: { kind: 'accordion', items: entries.map(({ title, body }) => ({ title, body })) } });
+  } else if (explore?.kind === 'timeline' && entries.length >= 2) {
+    blocks.push({ type: 'interactive', contentJson: { kind: 'timeline', events: entries.map((e, i) => ({ ...e, date: e.date || String(i + 1) })) } });
+  }
 
   const example = { title: str(lesson.example?.title, 120), text: str(lesson.example?.text, 1200) };
   if (example.text) blocks.push({ type: 'text', contentJson: { variant: 'example', title: example.title || 'Example', body: example.text } });
@@ -97,7 +119,15 @@ export function lessonBlocks(lesson: StructuredLesson): BlockDraft[] {
 
 // The lesson as plain text, for the final quiz to be written from.
 export function lessonText(blocks: BlockDraft[]): string {
-  return blocks.map((b) => (b.type === 'text' ? plain(String(b.contentJson.body ?? '') + ' ' + String(b.contentJson.prompt ?? '') + ' ' + String(b.contentJson.answer ?? '')) : '')).filter(Boolean).join(' ');
+  return blocks
+    .map((b) => {
+      const json = b.contentJson as Record<string, unknown>;
+      if (b.type === 'text') return plain(String(json.body ?? '') + ' ' + String(json.prompt ?? '') + ' ' + String(json.answer ?? ''));
+      const rows = (json.items ?? json.events ?? []) as { title: string; body: string }[];
+      return rows.map((r) => `${r.title}. ${r.body}`).join(' ');
+    })
+    .filter(Boolean)
+    .join(' ');
 }
 
 // The same lesson as one HTML body, for the editor's "write this lesson" action that fills a single text block.

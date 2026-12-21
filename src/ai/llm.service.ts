@@ -24,8 +24,10 @@ export type DraftOutline = { title: string; modules: { title: string; lessons: s
 export type WrittenLesson = { bodyHtml: string; estimatedMinutes: number };
 // A drafted lesson: its blocks in order, the reading time, and the text for writing the quiz from.
 export type DraftedLesson = { blocks: BlockDraft[]; estimatedMinutes: number; text: string };
-export type DraftQuestion = { prompt: string; options: string[]; correctIndex: number; explanation: string; topic: string };
 export type SuggestAction = 'shorten' | 'add_example' | 'simplify' | 'translate_de';
+
+import { QUESTION_INSTRUCTIONS, QUESTION_SCHEMA, stubQuestions, toQuestions } from './questions';
+import { rewriteSpec } from './block-rewrite';
 
 const SOURCE_CHARS = 15000;
 const LANGUAGE_NAME = { de: 'German', en: 'English' } as const;
@@ -268,12 +270,12 @@ export class LlmService {
     return outline;
   }
 
-  async writeLesson(ctx: DraftContext, course: string, module: string, lesson: string, allTitles: string[], signal?: AbortSignal): Promise<DraftedLesson> {
+  async writeLesson(ctx: DraftContext, course: string, module: string, lesson: string, allTitles: string[], signal?: AbortSignal, request?: string): Promise<DraftedLesson> {
     const written = await this.completeJson<StructuredLesson>(
       'lesson',
       LESSON_SCHEMA,
       `You write one lesson of a corporate training course for adults who read it in a few minutes. ${LESSON_INSTRUCTIONS} Write in ${LANGUAGE_NAME[ctx.language]}.`,
-      `${this.briefPrompt(ctx)}\n\nCourse: ${course}\nModule: ${module}\nWrite the lesson: ${lesson}\nOther lessons of the course (do not repeat them): ${allTitles.join('; ')}`,
+      `${this.briefPrompt(ctx)}\n\nCourse: ${course}\nModule: ${module}\nWrite the lesson: ${lesson}\nOther lessons of the course (do not repeat them): ${allTitles.join('; ')}${request ? `\nThe author asks for this change. Follow it: ${request}` : ''}`,
       signal,
       () => {
         if (lesson.includes('FAIL')) throw new Error('stub lesson failure');
@@ -285,6 +287,7 @@ export class LlmService {
           selfCheck: { prompt: `What is ${lesson}?`, answer: `It is ${lesson}.` },
           takeaways: ['One', 'Two', 'Three'],
           terms: [],
+          explore: { kind: 'accordion', items: [1, 2, 3].map((n) => ({ title: `Item ${n}`, body: `About ${lesson} ${n}.`, date: '' })) },
           estimatedMinutes: 4,
         };
       },
@@ -293,42 +296,56 @@ export class LlmService {
     return { blocks, text: lessonText(blocks), estimatedMinutes: Math.min(Math.max(Math.round(written.estimatedMinutes) || 4, 1), 30) };
   }
 
-  async writeQuiz(ctx: DraftContext, course: string, lessonTexts: string[], questionCount: number, signal?: AbortSignal): Promise<DraftQuestion[]> {
+  async writeQuiz(ctx: DraftContext, course: string, lessonTexts: string[], questionCount: number, signal?: AbortSignal): Promise<Record<string, unknown>[]> {
     const schema = {
       type: 'object',
-      properties: {
-        questions: {
-          type: 'array',
-          items: {
-            type: 'object',
-            properties: {
-              prompt: { type: 'string' },
-              options: { type: 'array', items: { type: 'string' } },
-              correctIndex: { type: 'integer' },
-              explanation: { type: 'string' },
-              topic: { type: 'string' },
-            },
-            required: ['prompt', 'options', 'correctIndex', 'explanation', 'topic'],
-            additionalProperties: false,
-          },
-        },
-      },
+      properties: { questions: { type: 'array', items: QUESTION_SCHEMA } },
       required: ['questions'],
       additionalProperties: false,
     };
-    const { questions } = await this.completeJson<{ questions: DraftQuestion[] }>(
+    const { questions } = await this.completeJson<{ questions: unknown[] }>(
       'quiz',
       schema,
-      `You write the final quiz of a corporate training course: exactly ${questionCount} single-choice questions with 2 to 4 options, one correct option (correctIndex, counting from 0) and a one-sentence explanation. Base them only on the lessons. Write in ${LANGUAGE_NAME[ctx.language]}.`,
+      `You write the final quiz of a corporate training course: exactly ${questionCount} questions. ${QUESTION_INSTRUCTIONS} Base them only on the lessons. Write in ${LANGUAGE_NAME[ctx.language]}.`,
       `Course: ${course}\nLessons:\n${lessonTexts.join('\n---\n').slice(0, SOURCE_CHARS)}`,
       signal,
-      () => ({
-        questions: Array.from({ length: questionCount }, (_, i) => ({ prompt: `Question ${i + 1}?`, options: ['Yes', 'No'], correctIndex: 0, explanation: 'Because.', topic: 'General' })),
-      }),
+      () => ({ questions: stubQuestions(questionCount) }),
     );
-    const valid = (questions ?? []).filter((q) => q.prompt?.trim() && q.options?.length >= 2 && Number.isInteger(q.correctIndex) && q.correctIndex >= 0 && q.correctIndex < q.options.length);
+    const valid = toQuestions(questions, questionCount);
     if (valid.length === 0) throw new Error('The AI returned no usable quiz questions');
-    return valid.slice(0, questionCount);
+    return valid;
+  }
+
+  // Writes one block again from the rest of its lesson. Returns the new content, or null when this kind of block cannot be written by the AI.
+  async rewriteBlock(ctx: DraftContext, info: { course: string; lesson: string; lessonText: string; type: string; current: Record<string, unknown>; request?: string }, signal?: AbortSignal): Promise<Record<string, unknown> | null> {
+    const spec = rewriteSpec(info.type, info.current);
+    if (!spec) return null;
+    const raw = await this.completeJson<Record<string, unknown>>(
+      spec.name,
+      spec.schema,
+      `You rewrite one block of a lesson in a corporate training course. Write this: ${spec.task} Plain text only, no Markdown. Do not repeat the other parts of the lesson. Write in ${LANGUAGE_NAME[ctx.language]}.`,
+      `${this.briefPrompt(ctx)}\n\nCourse: ${info.course}\nLesson: ${info.lesson}\nThe rest of the lesson:\n${info.lessonText.slice(0, SOURCE_CHARS)}${info.request ? `\nThe author asks for this change. Follow it: ${info.request}` : ''}`,
+      signal,
+      () => this.stubBlock(spec.name),
+    );
+    const content = spec.build(raw, info.current);
+    if (!content) throw new Error('The AI returned an unusable block');
+    return content;
+  }
+
+  private stubBlock(name: string): Record<string, unknown> {
+    const entry = { title: 'Item', body: 'Text.', date: '1', front: 'Term', back: 'Meaning' };
+    switch (name) {
+      case 'quiz':
+        return { questions: stubQuestions(4) };
+      case 'accordion':
+      case 'timeline':
+        return { items: [entry, entry], events: [entry, entry] };
+      case 'flashcards':
+        return { cards: [entry, entry] };
+      default:
+        return { ...entry, text: 'Text.', heading: 'Heading', bodyHtml: '<p>Text.</p>', prompt: 'Question?', answer: 'Answer.' };
+    }
   }
 
   async suggestLesson(action: SuggestAction, bodyHtml: string, signal?: AbortSignal): Promise<WrittenLesson> {

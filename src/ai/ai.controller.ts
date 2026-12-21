@@ -18,7 +18,10 @@ import { GenerateOutlineJobData } from './ai-outline.processor';
 import { AiDraftService, DraftProgress } from './ai-draft.service';
 import { AiAttachmentsService, MAX_ATTACHMENT_BYTES } from './ai-attachments.service';
 import { LlmService } from './llm.service';
-import { lessonAsHtml } from './lesson-blocks';import { ChatAgentService } from './agent/chat-agent.service';
+import { lessonAsHtml, lessonText } from './lesson-blocks';
+import { Prisma } from '@prisma/client';
+import { RegenerateDto } from './dto/regenerate.dto';
+import { blockContentProblem } from '../courses/block-content';import { ChatAgentService } from './agent/chat-agent.service';
 import { AiUsageService } from './ai-usage.service';
 import type { Response } from 'express';
 
@@ -182,6 +185,72 @@ export class AiController {
     } catch {
       throw apiError(502, 'ai_unavailable', 'The AI service did not answer. Try again.');
     }
+  }
+
+  // Writes a lesson again and replaces its blocks. The page asks the author first, because edits to the old blocks are lost.
+  @Post('lessons/:id/regenerate')
+  @CheckAbility('update', 'Course')
+  async regenerateLesson(@Req() req: AbilityRequest, @CurrentUser() user: CurrentUserPayload, @Param('id') id: string, @Body() dto: RegenerateDto) {
+    await this.assertDraftingEnabled(user.orgId);
+    const lesson = await this.prisma.lesson.findFirst({
+      where: { id, module: { course: { orgId: user.orgId } } },
+      include: {
+        blocks: { select: { type: true } },
+        module: { select: { title: true, course: { select: { id: true, title: true, description: true, languages: true, modules: { select: { lessons: { select: { title: true } } } } } } } },
+      },
+    });
+    if (!lesson) throw new NotFoundException('Lesson not found');
+    const course = lesson.module.course;
+    await this.courses.findCourseOrThrow(req.ability, course.id, 'update');
+    if (lesson.blocks.some((b) => b.type === 'quiz')) throw apiError(400, 'lesson_is_quiz', 'This lesson is a quiz. Regenerate its quiz block instead.');
+    await this.usage.consume(user.orgId, 'suggest');
+    const titles = course.modules.flatMap((m) => m.lessons.map((l) => l.title));
+    try {
+      const written = await this.llm.writeLesson(this.contextOf(course), course.title, lesson.module.title, lesson.title, titles, undefined, dto.instruction?.trim());
+      await this.drafts.saveLesson(id, written.blocks, written.estimatedMinutes);
+    } catch {
+      throw apiError(502, 'ai_unavailable', 'The AI service did not answer. Try again.');
+    }
+    return this.prisma.lessonBlock.findMany({ where: { lessonId: id }, orderBy: { sortOrder: 'asc' } });
+  }
+
+  // Writes one block again in place. Blocks the AI cannot write (video, file, image...) are refused.
+  @Post('blocks/:id/regenerate')
+  @CheckAbility('update', 'Course')
+  async regenerateBlock(@Req() req: AbilityRequest, @CurrentUser() user: CurrentUserPayload, @Param('id') id: string, @Body() dto: RegenerateDto) {
+    await this.assertDraftingEnabled(user.orgId);
+    const block = await this.prisma.lessonBlock.findFirst({
+      where: { id, lesson: { module: { course: { orgId: user.orgId } } } },
+      include: { lesson: { select: { title: true, blocks: { orderBy: { sortOrder: 'asc' } }, module: { select: { course: { select: { id: true, title: true, description: true, languages: true, modules: { select: { lessons: { select: { blocks: { select: { type: true, contentJson: true } } } } } } } } } } } } },
+    });
+    if (!block) throw new NotFoundException('Block not found');
+    const course = block.lesson.module.course;
+    await this.courses.findCourseOrThrow(req.ability, course.id, 'update');
+    const current = (block.contentJson ?? {}) as Record<string, unknown>;
+    // A quiz is written from the whole course, any other block from the rest of its lesson.
+    const source = block.type === 'quiz' ? course.modules.flatMap((m) => m.lessons.flatMap((l) => l.blocks)) : block.lesson.blocks.filter((b) => b.id !== id);
+    const text = lessonText(source.filter((b) => b.type === 'text' || b.type === 'interactive').map((b) => ({ type: b.type as 'text' | 'interactive', contentJson: (b.contentJson ?? {}) as Record<string, unknown> })));
+    await this.usage.consume(user.orgId, 'suggest');
+    let content: Record<string, unknown> | null;
+    try {
+      content = await this.llm.rewriteBlock(this.contextOf(course), { course: course.title, lesson: block.lesson.title, lessonText: text, type: block.type, current, request: dto.instruction?.trim() });
+    } catch {
+      throw apiError(502, 'ai_unavailable', 'The AI service did not answer. Try again.');
+    }
+    if (!content || blockContentProblem(block.type, content)) throw apiError(400, 'block_not_regenerable', 'The AI cannot write this kind of block.');
+    return this.prisma.lessonBlock.update({ where: { id }, data: { contentJson: content as Prisma.InputJsonValue } });
+  }
+
+  // Runs the course draft again on an unpublished course, from the brief it was made with. The old modules are replaced.
+  @Post('courses/:id/regenerate')
+  @CheckAbility('update', 'Course')
+  async regenerateCourse(@Req() req: AbilityRequest, @CurrentUser() user: CurrentUserPayload, @Param('id') id: string, @Body() dto: RegenerateDto) {
+    await this.courses.findCourseOrThrow(req.ability, id, 'update');
+    return this.drafts.restart(user, id, dto.instruction?.trim());
+  }
+
+  private contextOf(course: { title: string; description: string | null; languages: string[] }) {
+    return { brief: course.description ?? course.title, audience: 'employees', language: course.languages[0] === 'en' ? ('en' as const) : ('de' as const), tone: 'neutral' as const, sourceText: '' };
   }
 
   // This month's AI requests against the company's limit (FA1.2.9).

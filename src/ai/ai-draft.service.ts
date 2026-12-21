@@ -72,6 +72,34 @@ export class AiDraftService {
     return { jobId: job.id, courseId: course.id };
   }
 
+  // Drafts an existing, unpublished course again. The job clears the old modules first, so the course is only
+  // handed over when nobody is working on it and no learner has met it.
+  async restart(user: { id: string; orgId: string }, courseId: string, request?: string) {
+    const org = await this.prisma.organization.findUniqueOrThrow({ where: { id: user.orgId }, select: { aiDraftingEnabled: true } });
+    if (!org.aiDraftingEnabled) throw new ForbiddenException('AI drafting is switched off for this company');
+    const course = await this.prisma.course.findFirst({ where: { id: courseId, orgId: user.orgId }, select: { id: true, title: true, description: true, status: true, aiJobId: true, languages: true, _count: { select: { modules: true } } } });
+    if (!course) throw apiError(404, 'course_not_found', 'Course not found');
+    if (course.status !== 'draft') throw apiError(409, 'course_published', 'A published course cannot be written again. Unpublish it first.');
+    if (course.aiJobId) throw apiError(409, 'draft_running', 'The AI is already writing this course.');
+    const enrolled = await this.prisma.enrollment.count({ where: { courseId } });
+    if (enrolled > 0) throw apiError(409, 'course_has_learners', 'People already started this course. Duplicate it and write the copy again.');
+
+    await this.usage.consume(user.orgId, 'draft');
+    await this.prisma.aiDraftLog.create({ data: { orgId: user.orgId, courseId, courseTitle: course.title, createdBy: user.id } });
+    const brief = [course.description ?? course.title, request].filter(Boolean).join('\n');
+    const data: DraftJobData = {
+      orgId: user.orgId,
+      courseId,
+      userId: user.id,
+      moduleCount: Math.min(Math.max(course._count.modules, 1), 8),
+      ctx: { brief, audience: 'All employees', language: course.languages[0] === 'en' ? 'en' : 'de', tone: 'neutral' },
+      attachmentIds: [],
+    };
+    const job = await this.queue.add('draft', data, { removeOnComplete: { age: 86400 }, removeOnFail: { age: 86400 } });
+    await this.prisma.course.update({ where: { id: courseId }, data: { aiJobId: job.id } });
+    return { jobId: job.id, courseId };
+  }
+
   // True when the job was running here and has been told to stop.
   cancel(jobId: string) {
     const controller = this.running.get(jobId);
@@ -251,7 +279,7 @@ export class AiDraftService {
   }
 
   // The drafted lesson replaces the empty placeholder block the outline step created.
-  private async saveLesson(lessonId: string, blocks: BlockDraft[], minutes: number) {
+  async saveLesson(lessonId: string, blocks: BlockDraft[], minutes: number) {
     await this.prisma.$transaction([
       this.prisma.lessonBlock.deleteMany({ where: { lessonId } }),
       this.prisma.lessonBlock.createMany({ data: blocks.map((block, sortOrder) => ({ lessonId, type: block.type, contentJson: block.contentJson as Prisma.InputJsonValue, sortOrder })) }),
@@ -259,19 +287,8 @@ export class AiDraftService {
     ]);
   }
 
-  private async saveQuiz(lessonId: string, questions: { prompt: string; options: string[]; correctIndex: number; explanation: string; topic: string }[]) {
-    const content = {
-      passingScorePct: FINAL_QUIZ_PASS_MARK,
-      questions: questions.map((q, i) => ({
-        id: `q_${i + 1}`,
-        type: 'single',
-        topic: q.topic,
-        prompt: q.prompt,
-        options: q.options.map((text, oi) => ({ id: String.fromCharCode(97 + oi), text })),
-        correctOptionId: String.fromCharCode(97 + q.correctIndex),
-        explanation: q.explanation,
-      })),
-    };
+  private async saveQuiz(lessonId: string, questions: Record<string, unknown>[]) {
+    const content = { passingScorePct: FINAL_QUIZ_PASS_MARK, questions };
     await this.prisma.$transaction([
       this.prisma.lessonBlock.updateMany({ where: { lessonId, type: 'quiz' }, data: { contentJson: content as Prisma.InputJsonValue } }),
       this.prisma.lesson.update({ where: { id: lessonId }, data: { aiWritten: true, durationMinutes: Math.max(questions.length, 2) } }),

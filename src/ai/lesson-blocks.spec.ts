@@ -65,4 +65,12 @@ describe('lessonBlocks', () => {
     expect(html).toContain('<h3>CV tool</h3>');
     expect(html).toContain('Check yourself');
   });
+
+  it('adds an accordion or a timeline the learner opens, and skips a thin one', () => {
+    const base = lessonBlocks(lesson({ explore: { kind: 'accordion', items: [{ title: 'A', body: 'one', date: '' }, { title: 'B', body: 'two', date: '' }] } }));
+    expect(base.find((b) => b.type === 'interactive')?.contentJson).toEqual({ kind: 'accordion', items: [{ title: 'A', body: 'one' }, { title: 'B', body: 'two' }] });
+    const line = lessonBlocks(lesson({ explore: { kind: 'timeline', items: [{ title: 'A', body: 'one', date: '' }, { title: 'B', body: 'two', date: 'Day 2' }] } }));
+    expect(line.find((b) => b.type === 'interactive')?.contentJson).toMatchObject({ kind: 'timeline', events: [{ date: '1' }, { date: 'Day 2' }] });
+    expect(lessonBlocks(lesson({ explore: { kind: 'accordion', items: [{ title: 'A', body: 'one', date: '' }] } })).some((b) => b.type === 'interactive' && b.contentJson.kind === 'accordion')).toBe(false);
+  });
 });
