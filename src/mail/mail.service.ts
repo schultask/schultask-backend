@@ -3,7 +3,8 @@ import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
 import { MAIL_QUEUE } from './mail.constants';
 
-export type MailMessage = { to: string; subject: string; text: string };
+// `button` is the label of the call-to-action button; the link itself is the URL line in `text`.
+export type MailMessage = { to: string; subject: string; text: string; button?: string };
 
 @Injectable()
 export class MailService {

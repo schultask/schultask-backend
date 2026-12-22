@@ -85,7 +85,7 @@ export class NotificationsService {
   private async emailUsers(
     userIds: string[],
     pref: 'notifyAssignmentEmails' | 'notifyReminders',
-    compose: (userId: string) => { subject: string; text: string },
+    compose: (userId: string) => { subject: string; text: string; button?: string },
   ) {
     const users = await this.prisma.user.findMany({
       where: { id: { in: userIds }, deletedAt: null, deactivatedAt: null, [pref]: true },
@@ -106,6 +106,7 @@ export class NotificationsService {
     );
     await this.emailUsers(created.map((n) => n.userId), 'notifyAssignmentEmails', (userId) => ({
       subject: `New course assigned: ${course.title}`,
+      button: 'Start course',
       text: `You have a new course: "${course.title}".${dueDate ? ` Please finish it by ${isoDate(dueDate)}.` : ''}\n\n${this.url(links.get(userId)!)}\n`,
     }));
   }
@@ -152,6 +153,7 @@ export class NotificationsService {
     for (const n of byKey.values()) {
       await this.emailUsers([n.userId], 'notifyReminders', () => ({
         subject: n.type === 'overdue' ? `Overdue: ${n.courseTitle}` : `Due soon: ${n.courseTitle}`,
+        button: 'Continue course',
         text: `"${n.courseTitle}" ${n.type === 'overdue' ? 'was due on' : 'is due on'} ${isoDate(n.dueDate)}.\n\n${this.url(n.link)}\n`,
       }));
     }

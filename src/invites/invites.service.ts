@@ -83,7 +83,8 @@ export class InvitesService {
       await this.mail.send({
         to: email,
         subject: `${inviter.name} invited you to ${org.name} on Schultask`,
-        text: `${inviter.name} invited you to join ${org.name} on Schultask.\n\nAccept the invite (valid for 7 days):\n\n${origin}/invite/${token}\n`,
+        button: 'Accept invitation',
+        text: `Accept the invitation to set up your account. The link is valid for 7 days.\n\n${origin}/invite/${token}\n`,
       });
       sent++;
     }

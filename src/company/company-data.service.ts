@@ -146,6 +146,7 @@ export class CompanyDataService {
     await this.mail.send({
       to: requester.email,
       subject: 'Your company data export from Schultask',
+      button: 'Download export',
       text: `The export of all your company data is ready. The link works for ${EXPORT_LINK_DAYS} days:\n\n${api}/me/export/download/${token}\n`,
     });
     this.logger.log(`Company export ready for ${orgId}`);
