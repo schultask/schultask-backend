@@ -197,6 +197,7 @@ export class CertificatesService {
     await this.mail.send({
       to: recipient.email,
       subject: `${cert.holderName} shared a certificate: ${cert.courseTitle}`,
+      button: 'Verify certificate',
       text: `${cert.holderName} completed "${cert.courseTitle}" and shared the certificate with you.\n\nVerify it here:\n${this.verifyUrl(cert.id)}\n`,
     });
   }

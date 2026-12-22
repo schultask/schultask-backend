@@ -133,6 +133,7 @@ export class AuthService {
   async requestMagicLink(email: string) {
     void this.sendLink(email, 'magic-link', MAGIC_LINK_TTL_SECONDS, (url) => ({
       subject: 'Your Schultask sign-in link',
+      button: 'Sign in',
       text: `Use this link to sign in. It works for 15 minutes and only once:\n\n${url}\n\nIf you did not ask for it, ignore this email.`,
     }));
     return { sent: true as const, expiresInMinutes: MAGIC_LINK_TTL_SECONDS / 60, resendAfterSeconds: RESEND_AFTER_SECONDS };
@@ -153,6 +154,7 @@ export class AuthService {
   async requestPasswordReset(email: string) {
     void this.sendLink(email, 'password-reset', RESET_TTL_SECONDS, (url) => ({
       subject: 'Reset your Schultask password',
+      button: 'Reset password',
       text: `Use this link to choose a new password. It works for 1 hour and only once:\n\n${url}\n\nIf you did not ask for it, ignore this email.`,
     }));
     return { sent: true as const, resendAfterSeconds: RESEND_AFTER_SECONDS };
@@ -197,7 +199,7 @@ export class AuthService {
     email: string,
     kind: 'magic-link' | 'password-reset',
     ttlSeconds: number,
-    compose: (url: string) => { subject: string; text: string },
+    compose: (url: string) => { subject: string; text: string; button?: string },
   ) {
     try {
       // At most one email per address and kind per cooldown window; unknown addresses take the slot too, so behaviour matches.

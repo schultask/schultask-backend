@@ -51,6 +51,7 @@ export class RemindersService {
       await this.mail.send({
         to: t.user.email,
         subject: `Reminder: ${t.assignment.course.title}`,
+        button: 'Continue course',
         text: `"${t.assignment.course.title}" was due on ${t.assignment.dueDate!.toISOString().slice(0, 10)}. Please finish it soon.\n\n${origin}${link}\n`,
       });
       sent++;

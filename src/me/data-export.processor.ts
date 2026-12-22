@@ -57,6 +57,7 @@ export class DataExportProcessor extends WorkerHost {
     await this.mail.send({
       to: user.email,
       subject: 'Your Schultask data export',
+      button: 'Download export',
       text: `Your data export is ready. The link works for ${EXPORT_LINK_DAYS} days:\n\n${api}/me/export/download/${token}\n`,
     });
     this.logger.log(`Export ready for user ${userId}`);

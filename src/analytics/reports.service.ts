@@ -66,7 +66,7 @@ export class ReportsService {
 
     if (table.rows.length > EMAIL_ABOVE_ROWS) {
       const user = await this.prisma.user.findUniqueOrThrow({ where: { id: requester.id }, select: { email: true } });
-      await this.mail.send({ to: user.email, subject: 'Your Schultask report is ready', text: `Your report is ready. The link works for 48 hours:\n\n${downloadUrl}\n` });
+      await this.mail.send({ to: user.email, subject: 'Your Schultask report is ready', button: 'Download report', text: `Your report is ready. The link works for 48 hours:\n\n${downloadUrl}\n` });
       return { status: 'emailed' as const, reason: 'over_10000_rows' as const };
     }
     return {
