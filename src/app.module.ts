@@ -25,6 +25,7 @@ import { CompanyModule } from './company/company.module';
 import { AuditModule } from './audit/audit.module';
 import { StudioModule } from './studio/studio.module';
 import { CatalogModule } from './catalog/catalog.module';
+import { ContactModule } from './contact/contact.module';
 
 @Module({
   imports: [
@@ -65,6 +66,7 @@ import { CatalogModule } from './catalog/catalog.module';
     AuditModule,
     StudioModule,
     CatalogModule,
+    ContactModule,
   ],
   controllers: [HealthController],
 })

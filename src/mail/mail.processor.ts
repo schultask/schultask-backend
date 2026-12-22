@@ -23,9 +23,9 @@ export class MailProcessor extends WorkerHost {
   }
 
   async process(job: Job<MailMessage>) {
-    const { to, subject, text, button } = job.data;
+    const { to, subject, text, button, replyTo } = job.data;
     if (this.transport) {
-      await this.transport.sendMail({ from: this.from, to, subject, text, html: renderEmail({ subject, text, button }) });
+      await this.transport.sendMail({ from: this.from, to, replyTo, subject, text, html: renderEmail({ subject, text, button }) });
       return;
     }
     // No relay configured: print the message so links can be followed in
