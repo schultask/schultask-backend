@@ -68,8 +68,9 @@ export class CompanyService {
         defaultLanguage: dto.defaultLanguage,
         timeZone: dto.timeZone,
         contactEmail: dto.contactEmail === undefined ? undefined : dto.contactEmail.trim() || null,
-        signerName: dto.certificateSigner?.name?.trim(),
-        signerTitle: dto.certificateSigner?.title?.trim(),
+        // null (not '') so certificates fall back to the course author
+        signerName: dto.certificateSigner?.name === undefined ? undefined : dto.certificateSigner.name.trim() || null,
+        signerTitle: dto.certificateSigner?.title === undefined ? undefined : dto.certificateSigner.title.trim() || null,
         defaultRemindersOn: dto.defaults?.remindersOn,
         defaultQuizPassMarkPct: dto.defaults?.quizPassMarkPct,
       },

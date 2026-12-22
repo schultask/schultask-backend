@@ -1,15 +1,14 @@
 import { Type } from 'class-transformer';
 import { IsBoolean, IsEmail, IsIn, IsInt, IsOptional, IsString, Max, Min, MinLength, ValidateIf, ValidateNested } from 'class-validator';
 
+// '' clears the field (the form sends '' for a new org with no signer yet)
 class SignerDto {
   @IsOptional()
   @IsString()
-  @MinLength(1)
   name?: string;
 
   @IsOptional()
   @IsString()
-  @MinLength(1)
   title?: string;
 }
 
