@@ -32,6 +32,11 @@ export class StorageService implements OnModuleInit {
     });
   }
 
+  // Size is unknown up front, so MinIO uploads it in parts.
+  async putStream(key: string, stream: Readable, contentType: string): Promise<void> {
+    await this.minio.putObject(this.bucket, key, stream, undefined, { 'Content-Type': contentType });
+  }
+
   async getObjectStream(key: string): Promise<Readable> {
     return this.minio.getObject(this.bucket, key);
   }
@@ -49,5 +54,11 @@ export class StorageService implements OnModuleInit {
 
   async deleteObject(key: string): Promise<void> {
     await this.minio.removeObject(this.bucket, key);
+  }
+
+  async deletePrefix(prefix: string): Promise<void> {
+    const names: string[] = [];
+    for await (const obj of this.minio.listObjectsV2(this.bucket, prefix, true)) if (obj.name) names.push(obj.name);
+    if (names.length) await this.minio.removeObjects(this.bucket, names);
   }
 }

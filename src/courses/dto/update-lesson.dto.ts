@@ -1,22 +1,11 @@
-import { LessonContentType } from '@prisma/client';
-import { IsEnum, IsInt, IsOptional, IsString, MinLength } from 'class-validator';
+import { IsInt, IsOptional, IsString, MinLength } from 'class-validator';
+import { LessonFieldsDto } from './lesson-fields';
 
-export class UpdateLessonDto {
+export class UpdateLessonDto extends LessonFieldsDto {
   @IsOptional()
   @IsString()
   @MinLength(1)
   title?: string;
-
-  @IsOptional()
-  @IsEnum(LessonContentType)
-  contentType?: LessonContentType;
-
-  @IsOptional()
-  @IsString()
-  contentUrl?: string;
-
-  @IsOptional()
-  contentJson?: unknown;
 
   @IsOptional()
   @IsInt()

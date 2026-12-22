@@ -1,4 +1,4 @@
-import { IsEmail, IsString, MinLength } from 'class-validator';
+import { IsBoolean, IsEmail, IsOptional, IsString, MinLength } from 'class-validator';
 
 export class LoginDto {
   @IsEmail()
@@ -7,4 +7,9 @@ export class LoginDto {
   @IsString()
   @MinLength(1)
   password!: string;
+
+  // Omitted = long-lived session (the behaviour before this flag existed).
+  @IsOptional()
+  @IsBoolean()
+  keepSignedIn?: boolean;
 }

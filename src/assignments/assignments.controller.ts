@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { AbilityGuard } from '../casl/ability.guard';
 import { CheckAbility } from '../casl/check-ability.decorator';
@@ -6,6 +6,7 @@ import { AppAbility } from '../casl/casl-ability.factory';
 import { CurrentUser, CurrentUserPayload } from '../auth/current-user.decorator';
 import { AssignmentsService } from './assignments.service';
 import { CreateAssignmentDto } from './dto/create-assignment.dto';
+import { ListAssignmentsDto } from './dto/list-assignments.dto';
 
 type AbilityRequest = { ability: AppAbility };
 
@@ -26,8 +27,8 @@ export class AssignmentsController {
 
   @Get()
   @CheckAbility('read', 'Assignment')
-  findAll(@Req() req: AbilityRequest) {
-    return this.assignments.findAll(req.ability);
+  findAll(@Req() req: AbilityRequest, @Query() query: ListAssignmentsDto) {
+    return this.assignments.findAll(req.ability, query.page);
   }
 
   // Self-scoped by ownership — must be registered before ':id' or Express

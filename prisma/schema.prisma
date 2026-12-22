@@ -8,27 +8,95 @@ datasource db {
 }
 
 model Organization {
-  id        String   @id @default(uuid())
-  name      String
-  createdAt DateTime @default(now()) @map("created_at")
+  // The one organization that holds the ready-made catalog courses. It has no real users.
+  isCatalog           Boolean   @default(false) @map("is_catalog")
+  // Set when the owner deletes the company. Everyone is locked out at once;
+  // the purge job then removes all rows and files.
+  deletionRequestedAt DateTime? @map("deletion_requested_at")
+  id                  String    @id @default(uuid())
+  name                String
+  createdAt           DateTime  @default(now()) @map("created_at")
 
-  users            User[]
-  roles            Role[]
-  courses          Course[]
-  assignments      Assignment[]
-  learningEvents   LearningEvent[]
-  dailyActiveUsers DailyActiveUsers[]
+  users                         User[]
+  roles                         Role[]
+  courses                       Course[]
+  assignments                   Assignment[]
+  learningEvents                LearningEvent[]
+  dailyActiveUsers              DailyActiveUsers[]
+  invites                       Invite[]
+  certificates                  Certificate[]
+  notifications                 Notification[]
+  // Printed on certificates; edited in company settings.
+  signerName                    String?            @map("signer_name")
+  signerTitle                   String?            @map("signer_title")
+  // Company setting (Data & privacy). "full_names" shows everyone's name,
+  // "initials_only" nobody's, "opt_in" only people who agreed.
+  leaderboardEnabled            Boolean            @default(true) @map("leaderboard_enabled")
+  leaderboardPolicy             LeaderboardPolicy  @default(opt_in) @map("leaderboard_policy")
+  // Seats on the plan; null = no limit (nothing enforces a limit today).
+  seatLimit                     Int?               @map("seat_limit")
+  // The admin dismissed the first-run setup checklist.
+  onboardingSkipped             Boolean            @default(false) @map("onboarding_skipped")
+  // false (default): managers see aggregate results only; named results are for admins.
+  managersSeeNamedResults       Boolean            @default(false) @map("managers_see_named_results")
+  // The person who signed the company up; the only one who sees billing.
+  ownerId                       String?            @map("owner_id")
+  // Company settings.
+  logoKey                       String?            @map("logo_key")
+  logoUpdatedAt                 DateTime?          @map("logo_updated_at")
+  defaultLanguage               String             @default("en") @map("default_language")
+  timeZone                      String             @default("Europe/Berlin") @map("time_zone")
+  contactEmail                  String?            @map("contact_email")
+  defaultRemindersOn            Boolean            @default(true) @map("default_reminders_on")
+  defaultQuizPassMarkPct        Int                @default(80) @map("default_quiz_pass_mark_pct")
+  // Data & privacy settings.
+  retentionMonths               Int                @default(24) @map("retention_months")
+  aiDraftingEnabled             Boolean            @default(true) @map("ai_drafting_enabled")
+  aiUploadedDocumentsAllowed    Boolean            @default(true) @map("ai_uploaded_documents_allowed")
+  aiWebSearchEnabled            Boolean            @default(false) @map("ai_web_search_enabled")
+  // Authors may search free pictures from the editor. Off by default, as it sends a search word to another service.
+  imageSearchEnabled            Boolean            @default(false) @map("image_search_enabled")
+  aiGuardrails                  Json?              @map("ai_guardrails")
+  // AI requests the company may start in a calendar month (FA1.2.9); null = no limit.
+  aiMonthlyLimit                Int?               @default(500) @map("ai_monthly_limit")
+  publicCertificateVerification Boolean            @default(true) @map("public_certificate_verification")
+  // Plan. Billing v1 is invoice + bank transfer, set by us, no card payment.
+  planName                      String             @default("Team") @map("plan_name")
+  billingInterval               String             @default("yearly") @map("billing_interval")
+  planPriceCents                Int                @default(0) @map("plan_price_cents")
+  renewsOn                      DateTime           @default(dbgenerated("(CURRENT_DATE + interval '1 year')")) @map("renews_on") @db.Date
+  teams                         Team[]
+  auditLogs                     AuditLog[]
+  invoices                      Invoice[]
+  addons                        Addon[]
+  seatRequests                  SeatRequest[]
+  aiDraftLogs                   AiDraftLog[]
+  aiGuardrailEvents             AiGuardrailEvent[]
+  owner                         User?              @relation("OrgOwner", fields: [ownerId], references: [id], onDelete: SetNull)
 
   @@map("organizations")
 }
 
 model User {
-  id           String   @id @default(uuid())
-  orgId        String   @map("org_id")
-  email        String
-  name         String
-  passwordHash String   @map("password_hash")
-  createdAt    DateTime @default(now()) @map("created_at")
+  id                     String    @id @default(uuid())
+  orgId                  String    @map("org_id")
+  email                  String
+  name                   String
+  passwordHash           String    @map("password_hash")
+  language               String    @default("en")
+  // Others see my full name on the leaderboard only if this is on (and the
+  // company policy is "opt_in"). Off by default.
+  leaderboardOptIn       Boolean   @default(false) @map("leaderboard_opt_in")
+  notifyAssignmentEmails Boolean   @default(true) @map("notify_assignment_emails")
+  notifyReminders        Boolean   @default(true) @map("notify_reminders")
+  notifyWeeklySummary    Boolean   @default(false) @map("notify_weekly_summary")
+  // Soft delete: the account stops working at once; a nightly job removes
+  // the row (and the learner's events) 30 days later. Certificates stay.
+  deletedAt              DateTime? @map("deleted_at")
+  // Deactivated by an admin: cannot sign in, gets no new assignments or
+  // emails, but history stays and the admin can switch the account back on.
+  deactivatedAt          DateTime? @map("deactivated_at")
+  createdAt              DateTime  @default(now()) @map("created_at")
 
   organization       Organization       @relation(fields: [orgId], references: [id])
   userRoles          UserRole[]
@@ -37,6 +105,13 @@ model User {
   assignmentTargets  AssignmentTarget[]
   enrollments        Enrollment[]
   learningEvents     LearningEvent[]
+  attemptGrantsGiven QuizAttemptGrant[]
+  sentInvites        Invite[]
+  lessonNotes        LessonNote[]
+  certificates       Certificate[]
+  notifications      Notification[]
+  teamMemberships    TeamMember[]
+  ownedOrgs          Organization[]     @relation("OrgOwner")
 
   // Global, not per-org: signup/login look up a user by email alone (one
   // email = one account, ever), so the constraint has to match that or the
@@ -49,11 +124,15 @@ model User {
 // seeded once and referenced by every org's users — not duplicated per org.
 // A Role with a real orgId is an org-specific custom role.
 model Role {
-  id    String  @id @default(uuid())
-  orgId String? @map("org_id")
-  name  String
+  id       String  @id @default(uuid())
+  orgId    String? @map("org_id")
+  name     String
+  // Custom roles only: the screens the person gets (manager or learner).
+  // What they may do is decided by the permissions alone.
+  baseRole String? @map("base_role")
 
-  organization    Organization?    @relation(fields: [orgId], references: [id])
+  // Cascade: deleting a company must not turn its custom roles into global ones.
+  organization    Organization?    @relation(fields: [orgId], references: [id], onDelete: Cascade)
   rolePermissions RolePermission[]
   userRoles       UserRole[]
 
@@ -99,17 +178,59 @@ enum CourseStatus {
   published
 }
 
+enum CourseCategory {
+  data_protection
+  security
+  safety
+  ai_at_work
+  hr_and_law
+}
+
+enum Difficulty {
+  beginner
+  intermediate
+  advanced
+}
+
 model Course {
-  id           String       @id @default(uuid())
-  orgId        String       @map("org_id")
-  title        String
-  description  String?
-  status       CourseStatus @default(draft)
-  aiGenerated  Boolean      @default(false) @map("ai_generated")
-  thumbnailKey String?      @map("thumbnail_key")
-  createdBy    String       @map("created_by")
-  createdAt    DateTime     @default(now()) @map("created_at")
-  updatedAt    DateTime     @updatedAt @map("updated_at")
+  id                     String           @id @default(uuid())
+  orgId                  String           @map("org_id")
+  title                  String
+  description            String?
+  status                 CourseStatus     @default(draft)
+  aiGenerated            Boolean          @default(false) @map("ai_generated")
+  thumbnailKey           String?          @map("thumbnail_key")
+  // Catalogue facts the learner UI shows on every card and on the course
+  // hero. Authored in the builder; module/lesson counts and total duration
+  // are derived from the content, never stored.
+  category               CourseCategory   @default(data_protection)
+  difficulty             Difficulty       @default(beginner)
+  languages              String[]         @default(["en"])
+  topicTags              String[]         @default([]) @map("topic_tags")
+  learningOutcomes       String[]         @default([]) @map("learning_outcomes")
+  // Bumped when published content changes in a way that needs a new
+  // certificate; stamped on each certificate.
+  version                Int              @default(1)
+  // Months a certificate stays valid after completion; null = never expires.
+  certificateValidMonths Int?             @default(12) @map("certificate_valid_months")
+  // Mandatory course repeats this many months after a learner completes it (FA3.1.5). null = never.
+  repeatEveryMonths      Int?             @map("repeat_every_months")
+  // When the course was last published; null while a draft.
+  publishedAt            DateTime?        @map("published_at")
+  // Running AI draft job of this course; cleared when the job ends.
+  aiJobId                String?          @map("ai_job_id")
+  // Set while an AI draft waits for the author to approve its outline: what the job needs to write the lessons later.
+  aiDraft                Json?            @map("ai_draft")
+  snapshots              CourseSnapshot[]
+  sources                AiAttachment[]
+  // Catalog: the course this one was copied from (company copies), and, on
+  // catalog courses themselves, the license terms and when content was last checked.
+  copiedFromId           String?          @map("copied_from_id")
+  licenseTerms           String?          @map("license_terms")
+  reviewedOn             DateTime?        @map("reviewed_on")
+  createdBy              String           @map("created_by")
+  createdAt              DateTime         @default(now()) @map("created_at")
+  updatedAt              DateTime         @updatedAt @map("updated_at")
 
   organization    Organization            @relation(fields: [orgId], references: [id])
   creator         User                    @relation(fields: [createdBy], references: [id])
@@ -118,6 +239,8 @@ model Course {
   enrollments     Enrollment[]
   completionStats CourseCompletionStats[]
 
+  // One company copy per catalog course.
+  @@unique([orgId, copiedFromId])
   @@map("courses")
 }
 
@@ -143,27 +266,136 @@ enum LessonContentType {
   quiz
   file
   image
+  audio
+  embed
+  acknowledgement
+  // Accordion, flashcards or timeline. contentJson: { kind, ... } (see courses/block-content.ts).
+  interactive
+  // Questions that answer at once and never grade or gate the lesson. contentJson: { questions } like a quiz.
+  practice
 }
 
+// A lesson is just an ordered title/container now — its actual content
+// lives in LessonBlock below, so a lesson can mix multiple content types
+// (some text, then an image, then a quiz) instead of being pinned to
+// exactly one. See PROGRESS.md's lesson-blocks entry for the migration
+// that split this out of a single-content-column Lesson.
 model Lesson {
-  id          String            @id @default(uuid())
-  moduleId    String            @map("module_id")
+  id              String    @id @default(uuid())
+  moduleId        String    @map("module_id")
+  title           String
+  sortOrder       Int       @default(0) @map("sort_order")
+  // Authored estimate in whole minutes; a course's duration is the sum.
+  durationMinutes Int       @default(5) @map("duration_minutes")
+  // Optional lessons don't count toward completion or the certificate.
+  required        Boolean   @default(true)
+  tags            String[]  @default([])
+  // Written by the AI draft job; reviewedAt is set the first time a person
+  // edits an AI-written lesson (the studio's "reviewed" count).
+  aiWritten       Boolean   @default(false) @map("ai_written")
+  reviewedAt      DateTime? @map("reviewed_at")
+  // What the AI reviewer found weak in the draft, as a list of sentences. Kept until a person edits the lesson.
+  aiNotes         Json?     @map("ai_notes")
+
+  module   Module          @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+  blocks   LessonBlock[]
+  notes    LessonNote[]
+  openings LessonOpening[]
+  versions LessonVersion[]
+
+  @@map("lessons")
+}
+
+// The whole outline of a draft course (modules, lessons and blocks) as it was before the AI wrote the course again.
+// `tree` keeps the original ids, so a restore needs no id mapping. Only the newest few are kept.
+model CourseSnapshot {
+  id          String   @id @default(uuid())
+  courseId    String   @map("course_id")
+  // Why it was saved: ai_regenerate or restore.
+  reason      String
   title       String
-  contentType LessonContentType @map("content_type")
+  tree        Json
+  moduleCount Int      @map("module_count")
+  lessonCount Int      @map("lesson_count")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  course Course @relation(fields: [courseId], references: [id], onDelete: Cascade)
+
+  @@index([courseId, createdAt])
+  @@map("course_snapshots")
+}
+
+// What a lesson held just before something replaced its blocks (an AI rewrite or a restore), so an author can go back.
+// `blocks` is the list of { type, contentUrl, contentKey, contentJson, sortOrder }. Only the newest few are kept.
+model LessonVersion {
+  id        String   @id @default(uuid())
+  lessonId  String   @map("lesson_id")
+  // Why it was saved: ai_write, ai_block or restore.
+  reason    String
+  title     String
+  blocks    Json
+  createdAt DateTime @default(now()) @map("created_at")
+
+  lesson Lesson @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+
+  @@index([lessonId, createdAt])
+  @@map("lesson_versions")
+}
+
+model LessonBlock {
+  id          String            @id @default(uuid())
+  lessonId    String            @map("lesson_id")
+  type        LessonContentType
   contentUrl  String?           @map("content_url")
   // MinIO object key for an uploaded image/video (same pattern as
-  // Course.thumbnailKey). Null when the lesson has no uploaded content —
-  // video/file lessons can still fall back to contentUrl as an external
-  // link. Cleared (and the object deleted) whenever contentType changes,
-  // since an old key would otherwise point at orphaned content of the
-  // wrong kind.
+  // Course.thumbnailKey). Null when the block has no uploaded content —
+  // video/file blocks can still fall back to contentUrl as an external
+  // link. Cleared (and the object deleted) whenever type changes, since an
+  // old key would otherwise point at orphaned content of the wrong kind.
   contentKey  String?           @map("content_key")
   contentJson Json?             @map("content_json")
   sortOrder   Int               @default(0) @map("sort_order")
 
-  module Module @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+  lesson        Lesson             @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+  completions   BlockCompletion[]
+  attemptGrants QuizAttemptGrant[]
 
-  @@map("lessons")
+  @@map("lesson_blocks")
+}
+
+// A block the learner has to finish on its own before the lesson can be
+// completed (today: a passed quiz). Written only by the server, never from
+// a client claim — see AssignmentsService.completeLesson.
+model BlockCompletion {
+  enrollmentId String   @map("enrollment_id")
+  blockId      String   @map("block_id")
+  completedAt  DateTime @default(now()) @map("completed_at")
+
+  enrollment Enrollment  @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+  block      LessonBlock @relation(fields: [blockId], references: [id], onDelete: Cascade)
+
+  @@id([enrollmentId, blockId])
+  @@map("block_completions")
+}
+
+// A manager or admin giving one learner more attempts on a quiz that has an
+// attempt limit. Only ever added: the learner's limit is the quiz's own limit
+// plus the sum of these rows, and the earlier attempts stay in the history.
+model QuizAttemptGrant {
+  id            String   @id @default(uuid())
+  enrollmentId  String   @map("enrollment_id")
+  blockId       String   @map("block_id")
+  extraAttempts Int      @map("extra_attempts")
+  reason        String?
+  grantedById   String?  @map("granted_by_id")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  enrollment Enrollment  @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+  block      LessonBlock @relation(fields: [blockId], references: [id], onDelete: Cascade)
+  grantedBy  User?       @relation(fields: [grantedById], references: [id], onDelete: SetNull)
+
+  @@index([enrollmentId, blockId])
+  @@map("quiz_attempt_grants")
 }
 
 // PLAN.md's section-4 sketch has a nullable `team_id` here for group
@@ -173,12 +405,17 @@ model Lesson {
 // additive migration (nullable teamId + a check constraint) once a Team
 // model actually exists.
 model Assignment {
-  id        String    @id @default(uuid())
-  orgId     String    @map("org_id")
-  courseId  String    @map("course_id")
-  dueDate   DateTime? @map("due_date")
-  createdBy String    @map("created_by")
-  createdAt DateTime  @default(now()) @map("created_at")
+  id               String               @id @default(uuid())
+  orgId            String               @map("org_id")
+  courseId         String               @map("course_id")
+  dueDate          DateTime?            @map("due_date")
+  createdBy        String               @map("created_by")
+  createdAt        DateTime             @default(now()) @map("created_at")
+  // Who it was assigned to, described when it was created (a later team
+  // change does not rewrite it). remindDaysBefore null = no reminder.
+  targetKind       AssignmentTargetKind @default(people) @map("target_kind")
+  targetLabel      String               @default("") @map("target_label")
+  remindDaysBefore Int?                 @map("remind_days_before")
 
   organization Organization       @relation(fields: [orgId], references: [id])
   course       Course             @relation(fields: [courseId], references: [id])
@@ -212,19 +449,41 @@ enum EnrollmentStatus {
 // manager views a course's enrollments by resolving the Course (org-scoped)
 // first. See EnrollmentsService.
 model Enrollment {
-  id          String           @id @default(uuid())
-  userId      String           @map("user_id")
-  courseId    String           @map("course_id")
-  status      EnrollmentStatus @default(not_started)
-  progressPct Int              @default(0) @map("progress_pct")
-  startedAt   DateTime?        @map("started_at")
-  completedAt DateTime?        @map("completed_at")
+  id             String           @id @default(uuid())
+  userId         String           @map("user_id")
+  courseId       String           @map("course_id")
+  status         EnrollmentStatus @default(not_started)
+  progressPct    Int              @default(0) @map("progress_pct")
+  startedAt      DateTime?        @map("started_at")
+  completedAt    DateTime?        @map("completed_at")
+  // Start of the current run. A repeat (Course.repeatEveryMonths) moves it forward; lessons done,
+  // quiz attempts and grants before it belong to an earlier run and no longer count.
+  cycleStartedAt DateTime         @default(now()) @map("cycle_started_at")
 
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
   course Course @relation(fields: [courseId], references: [id], onDelete: Cascade)
 
+  certificate      Certificate?
+  blockCompletions BlockCompletion[]
+  attemptGrants    QuizAttemptGrant[]
+  lessonOpenings   LessonOpening[]
+
   @@unique([userId, courseId])
   @@map("enrollments")
+}
+
+// When a learner first opened a lesson in the current run of a course. The server compares it with the
+// time of the completion call to enforce a block's minimum time (FA2.1.7). Cleared when a course repeats.
+model LessonOpening {
+  enrollmentId String   @map("enrollment_id")
+  lessonId     String   @map("lesson_id")
+  openedAt     DateTime @default(now()) @map("opened_at")
+
+  enrollment Enrollment @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+  lesson     Lesson     @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+
+  @@id([enrollmentId, lessonId])
+  @@map("lesson_openings")
 }
 
 enum LearningEventVerb {
@@ -297,4 +556,286 @@ model CourseCompletionStats {
 
   @@id([courseId, date])
   @@map("course_completion_stats")
+}
+
+// An emailed invitation to join an org. Only the SHA-256 of the link token is
+// stored. Pending = acceptedAt null and expiresAt in the future; the row
+// stays after acceptance so the people list can show invite history.
+model Invite {
+  id          String    @id @default(uuid())
+  orgId       String    @map("org_id")
+  email       String
+  name        String?
+  role        String
+  invitedById String    @map("invited_by_id")
+  teamId      String?   @map("team_id")
+  tokenHash   String    @unique @map("token_hash")
+  expiresAt   DateTime  @map("expires_at")
+  acceptedAt  DateTime? @map("accepted_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [orgId], references: [id])
+  inviter      User         @relation(fields: [invitedById], references: [id])
+  team         Team?        @relation(fields: [teamId], references: [id], onDelete: SetNull)
+
+  @@index([orgId, email])
+  @@map("invites")
+}
+
+// A learner's private note on a lesson (one per user and lesson). Never
+// shown to admins.
+model LessonNote {
+  userId    String   @map("user_id")
+  lessonId  String   @map("lesson_id")
+  body      String
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lesson Lesson @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+
+  @@id([userId, lessonId])
+  @@map("lesson_notes")
+}
+
+// Proof of training. Everything printed on it is copied here at issue time,
+// so it stays verifiable and unchanged after the course is edited or the
+// account is deleted (userId then becomes null and the holder name is no
+// longer shown). The id doubles as the public verify code.
+model Certificate {
+  id              String    @id // "SCH-2026-04817"
+  orgId           String    @map("org_id")
+  userId          String?   @map("user_id")
+  enrollmentId    String?   @unique @map("enrollment_id")
+  holderName      String    @map("holder_name")
+  courseId        String    @map("course_id")
+  courseTitle     String    @map("course_title")
+  courseVersion   Int       @map("course_version")
+  moduleCount     Int       @map("module_count")
+  durationMinutes Int       @map("duration_minutes")
+  quizScorePct    Int?      @map("quiz_score_pct")
+  completedAt     DateTime  @map("completed_at") @db.Date
+  validUntil      DateTime? @map("valid_until") @db.Date
+  signerName      String    @map("signer_name")
+  signerTitle     String    @map("signer_title")
+  revokedAt       DateTime? @map("revoked_at")
+  revokedReason   String?   @map("revoked_reason")
+  createdAt       DateTime  @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [orgId], references: [id])
+  user         User?        @relation(fields: [userId], references: [id], onDelete: SetNull)
+  enrollment   Enrollment?  @relation(fields: [enrollmentId], references: [id], onDelete: SetNull)
+
+  @@index([orgId])
+  @@index([userId])
+  @@map("certificates")
+}
+
+enum LeaderboardPolicy {
+  full_names
+  initials_only
+  opt_in
+}
+
+enum NotificationType {
+  assigned
+  due_soon
+  overdue
+  certificate_ready
+  course_published
+}
+
+// The bell menu. courseTitle is copied so the entry still reads right if
+// the course is renamed or removed. The unique key lets the daily reminder
+// job run repeatedly without duplicating due_soon/overdue entries.
+model Notification {
+  id          String           @id @default(uuid())
+  orgId       String           @map("org_id")
+  userId      String           @map("user_id")
+  type        NotificationType
+  courseId    String?          @map("course_id")
+  courseTitle String?          @map("course_title")
+  dueDate     DateTime?        @map("due_date") @db.Date
+  link        String
+  createdAt   DateTime         @default(now()) @map("created_at")
+  readAt      DateTime?        @map("read_at")
+
+  organization Organization @relation(fields: [orgId], references: [id])
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, type, courseId, dueDate])
+  @@index([userId, createdAt])
+  @@map("notifications")
+}
+
+model Team {
+  id        String   @id @default(uuid())
+  orgId     String   @map("org_id")
+  name      String
+  createdAt DateTime @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [orgId], references: [id])
+  memberships  TeamMember[]
+  invites      Invite[]
+
+  @@unique([orgId, name])
+  @@map("teams")
+}
+
+enum AssignmentTargetKind {
+  team
+  everyone
+  people
+}
+
+// Who did something sensitive and when (for example an export with real
+// names). Append-only; read only through a future audit view.
+model AuditLog {
+  id         String   @id @default(uuid())
+  orgId      String   @map("org_id")
+  userId     String   @map("user_id")
+  action     String
+  objectType String?  @map("object_type")
+  objectId   String?  @map("object_id")
+  details    Json?
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [orgId], references: [id])
+
+  @@index([orgId, createdAt])
+  @@map("audit_logs")
+}
+
+enum InvoiceStatus {
+  open
+  paid
+}
+
+// Created by us (billing v1 is invoice + bank transfer). "Overdue" is not
+// stored: it is an open invoice past its due date.
+model Invoice {
+  id          String        @id // "SCH-2026-0142"
+  orgId       String        @map("org_id")
+  issuedOn    DateTime      @map("issued_on") @db.Date
+  dueOn       DateTime      @map("due_on") @db.Date
+  amountCents Int           @map("amount_cents")
+  status      InvoiceStatus @default(open)
+  createdAt   DateTime      @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [orgId], references: [id])
+
+  @@index([orgId, issuedOn])
+  @@map("invoices")
+}
+
+enum AddonStatus {
+  requested
+  active
+}
+
+// A catalogue course the company asked to add on top of its plan.
+model Addon {
+  id          String      @id @default(uuid())
+  orgId       String      @map("org_id")
+  courseId    String      @map("course_id")
+  courseTitle String      @map("course_title")
+  status      AddonStatus @default(requested)
+  note        String?
+  requestedAt DateTime    @default(now()) @map("requested_at")
+  activatedAt DateTime?   @map("activated_at")
+
+  organization Organization @relation(fields: [orgId], references: [id])
+
+  @@unique([orgId, courseId])
+  @@map("addons")
+}
+
+model SeatRequest {
+  id          String   @id @default(uuid())
+  orgId       String   @map("org_id")
+  requestedBy String   @map("requested_by")
+  seats       Int
+  note        String?
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [orgId], references: [id])
+
+  @@map("seat_requests")
+}
+
+// Which content AI drafted and who asked; never the uploaded documents.
+// One thing the chat agent's guardrails blocked or removed. The detail is masked: it never holds the
+// personal data that was blocked.
+model AiGuardrailEvent {
+  id        String   @id @default(uuid())
+  orgId     String   @map("org_id")
+  userId    String   @map("user_id")
+  tool      String
+  rule      String
+  detail    String   @default("")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [orgId], references: [id])
+
+  @@index([orgId, createdAt])
+  @@map("ai_guardrail_events")
+}
+
+model AiDraftLog {
+  id                   String   @id @default(uuid())
+  orgId                String   @map("org_id")
+  courseId             String?  @map("course_id")
+  courseTitle          String   @map("course_title")
+  createdBy            String   @map("created_by")
+  usedUploadedDocument Boolean  @default(false) @map("used_uploaded_document")
+  createdAt            DateTime @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [orgId], references: [id])
+
+  @@index([orgId, createdAt])
+  @@map("ai_draft_logs")
+}
+
+// A person can be in several teams (FA5.1.11).
+model TeamMember {
+  teamId String @map("team_id")
+  userId String @map("user_id")
+
+  team Team @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([teamId, userId])
+  @@index([userId])
+  @@map("team_members")
+}
+
+// Source material for an AI draft: the text is extracted at upload. Once a draft
+// course exists the row is linked to it and stays as the course's sources, so a
+// later regenerate can use the same documents. It goes with the course. A row
+// never linked to a course is deleted after a day.
+model AiAttachment {
+  id        String   @id @default(uuid())
+  orgId     String   @map("org_id")
+  userId    String   @map("user_id")
+  filename  String
+  text      String
+  courseId  String?  @map("course_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  course Course? @relation(fields: [courseId], references: [id], onDelete: Cascade)
+
+  @@index([orgId])
+  @@index([courseId])
+  @@map("ai_attachments")
+}
+
+// AI requests a company started in a calendar month, by kind ("draft",
+// "chat", "suggest"). `month` is the first day of that month (UTC).
+model AiUsage {
+  orgId    String   @map("org_id")
+  month    DateTime @db.Date
+  kind     String
+  requests Int      @default(0)
+
+  @@id([orgId, month, kind])
+  @@map("ai_usage")
 }
