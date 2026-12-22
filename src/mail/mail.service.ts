@@ -4,7 +4,7 @@ import { Queue } from 'bullmq';
 import { MAIL_QUEUE } from './mail.constants';
 
 // `button` is the label of the call-to-action button; the link itself is the URL line in `text`.
-export type MailMessage = { to: string; subject: string; text: string; button?: string };
+export type MailMessage = { to: string; subject: string; text: string; button?: string; replyTo?: string };
 
 @Injectable()
 export class MailService {
