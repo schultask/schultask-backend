@@ -13,7 +13,8 @@
     "test": "jest",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
-    "prisma:seed": "prisma db seed"
+    "prisma:seed": "prisma db seed",
+    "test:e2e": "nest build && node --test --test-concurrency=1 --test-force-exit test/*.e2e.js"
   },
   "dependencies": {
     "@casl/ability": "^6.7.3",
