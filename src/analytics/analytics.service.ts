@@ -1,3 +1,5 @@
+import { MIN_GROUP_ANONYMOUS } from '../company/named-results.service';
+import { isFromEarlierRun } from '../assignments/runs';
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { AppAbility } from '../casl/casl-ability.factory';
@@ -7,7 +9,7 @@ import { CoursesService } from '../courses/courses.service';
 
 // Below this many answers a question's result could point at one person, so
 // it is hidden from people who may not see named results (FA3.2.5).
-const MIN_ANSWERS_ANONYMOUS = 5;
+const MIN_ANSWERS_ANONYMOUS = MIN_GROUP_ANONYMOUS;
 
 @Injectable()
 export class AnalyticsService {
@@ -38,7 +40,7 @@ export class AnalyticsService {
     const courseIds = [...new Set(overdueTargets.map((t) => t.assignment.course.id))];
     const enrollments = await this.prisma.enrollment.findMany({
       where: { userId: { in: userIds }, courseId: { in: courseIds } },
-      select: { userId: true, courseId: true, status: true, progressPct: true },
+      select: { userId: true, courseId: true, status: true, progressPct: true, cycleStartedAt: true },
     });
     const enrollmentByPair = new Map(enrollments.map((e) => [`${e.userId}:${e.courseId}`, e]));
 
@@ -55,11 +57,13 @@ export class AnalyticsService {
           daysOverdue: Math.floor((now.getTime() - t.assignment.dueDate!.getTime()) / MS_PER_DAY),
           progressPct: enrollment?.progressPct ?? 0,
           status: enrollment?.status ?? 'not_started',
+          earlierRun: isFromEarlierRun(t.assignment.dueDate, enrollment),
         };
       })
-      .filter((row) => row.status !== 'completed')
+      .filter((row) => row.status !== 'completed' && !row.earlierRun)
       .sort((a, b) => b.daysOverdue - a.daysOverdue)
-      .slice(0, limit);
+      .slice(0, limit)
+      .map(({ earlierRun: _, ...row }) => row);
   }
 
   // findCourseOrThrow enforces the cross-org 404 — a bare
@@ -67,13 +71,13 @@ export class AnalyticsService {
   // return another org's numbers to a caller who only has the *type*-level
   // `analytics:view_org` permission, since Analytics itself has no
   // accessibleBy() scoping.
-  async courseStats(ability: AppAbility, courseId: string) {
+  async courseStats(ability: AppAbility, courseId: string, namedResults: boolean) {
     await this.courses.findCourseOrThrow(ability, courseId, 'read');
     const rows = await this.prisma.courseCompletionStats.findMany({
       where: { courseId },
       orderBy: { date: 'asc' },
     });
-    return rows.map((row) => ({
+    return rows.filter((row) => namedResults || row.enrolledCount >= MIN_GROUP_ANONYMOUS).map((row) => ({
       date: row.date.toISOString().slice(0, 10),
       enrolledCount: row.enrolledCount,
       completedCount: row.completedCount,

@@ -1,3 +1,4 @@
+import { isFromEarlierRun } from '../assignments/runs';
 import { Inject, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type Redis from 'ioredis';
@@ -41,7 +42,7 @@ export class RemindersService {
     let sent = 0;
     for (const t of targets) {
       const enrollment = open.get(`${t.userId}:${t.assignment.courseId}`);
-      if (!enrollment) continue;
+      if (!enrollment || isFromEarlierRun(t.assignment.dueDate, enrollment)) continue;
       const fresh = await this.redis.set(`reminder:${t.userId}:${t.assignment.courseId}`, '1', 'EX', DAY_SECONDS, 'NX');
       if (!fresh) continue;
       const link = `/courses/${enrollment.id}`;

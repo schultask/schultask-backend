@@ -1,3 +1,4 @@
+import { isFromEarlierRun } from '../assignments/runs';
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { OverviewService } from './overview.service';
@@ -83,15 +84,16 @@ export class AdminSummaryService {
     const enrollments = targets.length
       ? await this.prisma.enrollment.findMany({
           where: { OR: targets.map((t) => ({ userId: t.userId, courseId: t.assignment.courseId })) },
-          select: { userId: true, courseId: true, status: true },
+          select: { userId: true, courseId: true, status: true, cycleStartedAt: true },
         })
       : [];
-    const done = new Set(enrollments.filter((e) => e.status === 'completed').map((e) => `${e.userId}:${e.courseId}`));
+    const byPair = new Map(enrollments.map((e) => [`${e.userId}:${e.courseId}`, e]));
     let completed = 0;
     let overdue = 0;
     let newOverdue = 0;
     for (const t of targets) {
-      if (done.has(`${t.userId}:${t.assignment.courseId}`)) completed++;
+      const enrollment = byPair.get(`${t.userId}:${t.assignment.courseId}`);
+      if (enrollment?.status === 'completed' || isFromEarlierRun(t.assignment.dueDate, enrollment)) completed++;
       else if (t.assignment.dueDate && t.assignment.dueDate < today) {
         overdue++;
         if (t.assignment.dueDate >= monthAgo) newOverdue++;
@@ -163,16 +165,10 @@ export class AdminSummaryService {
     const courseTitles = new Map(
       (await this.prisma.course.findMany({ where: { id: { in: completions.map((c) => c.objectId) } }, select: { id: true, title: true } })).map((c) => [c.id, c.title]),
     );
-    const finished = overdueTargets.length
-      ? new Set(
-          (
-            await this.prisma.enrollment.findMany({
-              where: { status: 'completed', OR: overdueTargets.map((t) => ({ userId: t.userId, courseId: t.assignment.courseId })) },
-              select: { userId: true, courseId: true },
-            })
-          ).map((e) => `${e.userId}:${e.courseId}`),
-        )
-      : new Set<string>();
+    const enrolled = overdueTargets.length
+      ? await this.prisma.enrollment.findMany({ where: { OR: overdueTargets.map((t) => ({ userId: t.userId, courseId: t.assignment.courseId })) } })
+      : [];
+    const byPair = new Map(enrolled.map((e) => [`${e.userId}:${e.courseId}`, e]));
 
     const items = [
       ...completions.map((e) => ({
@@ -203,7 +199,10 @@ export class AdminSummaryService {
         daysOverdue: null,
       })),
       ...overdueTargets
-        .filter((t) => !finished.has(`${t.userId}:${t.assignment.courseId}`))
+        .filter((t) => {
+          const enrollment = byPair.get(`${t.userId}:${t.assignment.courseId}`);
+          return enrollment?.status !== 'completed' && !isFromEarlierRun(t.assignment.dueDate, enrollment);
+        })
         .sort((a, b) => b.assignment.dueDate!.getTime() - a.assignment.dueDate!.getTime())
         .slice(0, 3)
         .map((t) => ({

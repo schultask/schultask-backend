@@ -216,6 +216,13 @@ export class AiController {
     }
   }
 
+  // FA1.2.5: AI output is never published by itself. A regenerate saves straight into the course, so it
+  // is only for drafts.
+  private async assertStillDraft(ability: AppAbility, courseId: string) {
+    const course = await this.courses.findCourseOrThrow(ability, courseId, 'update');
+    if (course.status !== 'draft') throw apiError(409, 'course_published', 'A published course cannot be written again by AI. Edit it, or make a new course.');
+  }
+
   // Writes a lesson again and replaces its blocks. The page asks the author first, because edits to the old blocks are lost.
   @Post('lessons/:id/regenerate')
   @CheckAbility('update', 'Course')
@@ -230,7 +237,7 @@ export class AiController {
     });
     if (!lesson) throw new NotFoundException('Lesson not found');
     const course = lesson.module.course;
-    await this.courses.findCourseOrThrow(req.ability, course.id, 'update');
+    await this.assertStillDraft(req.ability, course.id);
     if (lesson.blocks.some((b) => b.type === 'quiz')) throw apiError(400, 'lesson_is_quiz', 'This lesson is a quiz. Regenerate its quiz block instead.');
     await this.usage.consume(user.orgId, 'suggest');
     const titles = course.modules.flatMap((m) => m.lessons.map((l) => l.title));
@@ -254,7 +261,7 @@ export class AiController {
     });
     if (!block) throw new NotFoundException('Block not found');
     const course = block.lesson.module.course;
-    await this.courses.findCourseOrThrow(req.ability, course.id, 'update');
+    await this.assertStillDraft(req.ability, course.id);
     const current = (block.contentJson ?? {}) as Record<string, unknown>;
     // A quiz is written from the whole course, any other block from the rest of its lesson.
     const source = block.type === 'quiz' ? course.modules.flatMap((m) => m.lessons.flatMap((l) => l.blocks)) : block.lesson.blocks.filter((b) => b.id !== id);

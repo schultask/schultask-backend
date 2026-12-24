@@ -5,6 +5,7 @@ import { CheckAbility } from '../casl/check-ability.decorator';
 import { AppAbility } from '../casl/casl-ability.factory';
 import { CurrentUser, CurrentUserPayload } from '../auth/current-user.decorator';
 import { AssignmentsService } from './assignments.service';
+import { NamedResultsService } from '../company/named-results.service';
 import { CreateAssignmentDto } from './dto/create-assignment.dto';
 import { ListAssignmentsDto } from './dto/list-assignments.dto';
 
@@ -13,7 +14,10 @@ type AbilityRequest = { ability: AppAbility };
 @Controller('assignments')
 @UseGuards(JwtAuthGuard, AbilityGuard)
 export class AssignmentsController {
-  constructor(private readonly assignments: AssignmentsService) {}
+  constructor(
+    private readonly assignments: AssignmentsService,
+    private readonly named: NamedResultsService,
+  ) {}
 
   @Post()
   @CheckAbility('create', 'Assignment')
@@ -27,8 +31,8 @@ export class AssignmentsController {
 
   @Get()
   @CheckAbility('read', 'Assignment')
-  findAll(@Req() req: AbilityRequest, @Query() query: ListAssignmentsDto) {
-    return this.assignments.findAll(req.ability, query.page);
+  async findAll(@Req() req: AbilityRequest, @CurrentUser() user: CurrentUserPayload, @Query() query: ListAssignmentsDto) {
+    return this.assignments.findAll(req.ability, await this.named.canSee(user.id, user.orgId), query.page);
   }
 
   // Self-scoped by ownership — must be registered before ':id' or Express

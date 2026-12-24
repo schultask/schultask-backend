@@ -1,6 +1,7 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { apiError } from '../common/api-error';
 import { PrismaService } from '../prisma/prisma.service';
+import { LlmService } from './llm.service';
 
 export type AiUsageKind = 'draft' | 'chat' | 'suggest' | 'search';
 
@@ -18,12 +19,16 @@ export function usageMonth(now = new Date()) {
 // off half way.
 @Injectable()
 export class AiUsageService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly llm: LlmService,
+  ) {}
 
   // Counts one request, or rejects it when the month's allowance is used up.
   // Two requests at the same moment can both pass the check, so the count
   // can end a little above the limit; it is a cost cap, not a hard quota.
   async consume(orgId: string, kind: AiUsageKind) {
+    this.llm.assertConfigured();
     const { month, next } = usageMonth();
     const [org, used] = await Promise.all([
       this.prisma.organization.findUniqueOrThrow({ where: { id: orgId }, select: { aiMonthlyLimit: true } }),

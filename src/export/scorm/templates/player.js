@@ -6,10 +6,13 @@
  *
  * Reads course content from window.COURSE_DATA (generated per export by
  * the backend's ExportService — see schultask-backend/src/export). Reports
- * one aggregate cmi.core.lesson_status/score.raw to the host LMS via the
- * vendored pipwerks wrapper (scorm-api-wrapper.js), which no-ops safely
- * when no SCORM API is present in the window/frame ancestry — so opening
- * this file directly in a browser, with no LMS at all, still works.
+ * one aggregate cmi.core.lesson_status/score.raw to the host LMS, and keeps
+ * the learner's progress in cmi.suspend_data, via the vendored pipwerks
+ * wrapper (scorm-api-wrapper.js), which no-ops safely when no SCORM API is
+ * present in the window/frame ancestry. So opening this file directly in a
+ * browser, with no LMS at all, still works, but keeps no progress after the
+ * page closes. Nothing is kept in the browser, because the next person to use
+ * it would get it.
  *
  * Note on the embedded quiz answer key: this is an offline, client-only
  * package with no server to score against, so correctOptionId/
@@ -31,10 +34,9 @@
   }
 
   var COURSE = window.COURSE_DATA || { title: "Course", modules: [] };
-  var STORAGE_KEY = "schultask-scorm-progress:" + (COURSE.id || "course");
-
-  var completed = loadProgress();
   var activeLessonId = null;
+  // Failed quizzes the learner opened again. The old result counts until the new one is sent.
+  var retrying = {};
 
   var allLessons = [];
   COURSE.modules.forEach(function (m) {
@@ -43,24 +45,148 @@
     });
   });
 
-  function loadProgress() {
-    try {
-      var raw = window.localStorage.getItem(STORAGE_KEY);
-      return raw ? JSON.parse(raw) : {};
-    } catch (e) {
-      return {};
-    }
+  // Every lesson, acknowledgement and quiz, in course order. Saved progress refers to them by position.
+  var allAcks = [];
+  var allQuizzes = [];
+  allLessons.forEach(function (lesson) {
+    (lesson.blocks || []).forEach(function (block) {
+      var item = { lessonId: lesson.id, block: block };
+      if (block.type === "acknowledgement") allAcks.push(item);
+      if (block.type === "quiz" && (block.questions || []).length > 0) allQuizzes.push(item);
+    });
+  });
+  var gradedQuizzes = allQuizzes.filter(function (item) {
+    return item.block.questions.some(isGraded);
+  });
+
+  // Changes when a lesson, acknowledgement or quiz is added, removed or moved. Progress saved
+  // for another version of the course would land on the wrong items, so it is dropped.
+  var courseKey = hash(
+    [allLessons, allAcks, allQuizzes]
+      .map(function (list) {
+        return list.map(function (x) { return x.block ? x.block.id : x.id; }).join(",");
+      })
+      .join(";")
+  );
+
+  function hash(value) {
+    var h = 5381;
+    for (var i = 0; i < value.length; i++) h = ((h * 33) ^ value.charCodeAt(i)) >>> 0;
+    return h.toString(36);
   }
 
-  function saveProgress() {
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(completed));
-    } catch (e) {
-      /* localStorage unavailable (e.g. a very locked-down LMS iframe) —
-         SCORM CMI data below is still reported, so progress isn't lost,
-         only the same-page resume-without-SCORM convenience is. */
-    }
+  function passMark(block) {
+    return typeof block.passingScorePct === "number" ? block.passingScorePct : 0;
   }
+
+  function outcomesOf(block) {
+    var outcomes = [];
+    block.questions.forEach(function (q) {
+      (q.options || []).forEach(function (o) {
+        var outcome = o.outcome ? String(o.outcome).trim() : "";
+        if (outcome && outcomes.indexOf(outcome) < 0) outcomes.push(outcome);
+      });
+    });
+    return outcomes;
+  }
+
+  function stateOf(lessonId) {
+    var entry = (completed[lessonId] = completed[lessonId] || {});
+    entry.blocks = entry.blocks || {};
+    entry.acks = entry.acks || {};
+    return entry;
+  }
+
+  function isDone(lesson) {
+    return !!(completed[lesson.id] && completed[lesson.id].done);
+  }
+
+  function resultOf(item) {
+    return completed[item.lessonId] && completed[item.lessonId].blocks && completed[item.lessonId].blocks[item.block.id];
+  }
+
+  // cmi.suspend_data holds 4096 characters, too few for the ids of a large course, so it is
+  // written by position: d = lessons done, a = statements confirmed, q = [score, tries, outcome].
+  function encodeProgress() {
+    function bit(yes) { return yes ? "1" : "0"; }
+    return JSON.stringify({
+      k: courseKey,
+      d: allLessons.map(function (l) { return bit(isDone(l)); }).join(""),
+      a: allAcks.map(function (item) {
+        var state = completed[item.lessonId];
+        return bit(state && state.acks && state.acks[item.block.id]);
+      }).join(""),
+      q: allQuizzes.map(function (item) {
+        var r = resultOf(item);
+        if (!r) return 0;
+        var outcome = outcomesOf(item.block).indexOf(r.outcome);
+        return outcome < 0 ? [r.scorePct, r.tries] : [r.scorePct, r.tries, outcome];
+      }),
+    });
+  }
+
+  function loadProgress() {
+    var saved = null;
+    try {
+      saved = JSON.parse(SCORM ? SCORM.get("cmi.suspend_data") : "null");
+    } catch (e) {
+      /* nothing saved yet */
+    }
+    if (!saved || saved.k !== courseKey) return;
+    allLessons.forEach(function (l, i) {
+      if (saved.d[i] === "1") stateOf(l.id).done = true;
+    });
+    allAcks.forEach(function (item, i) {
+      if (saved.a[i] === "1") stateOf(item.lessonId).acks[item.block.id] = true;
+    });
+    allQuizzes.forEach(function (item, i) {
+      var r = saved.q[i];
+      if (!r) return;
+      stateOf(item.lessonId).blocks[item.block.id] = {
+        scorePct: r[0],
+        tries: r[1],
+        passed: r[0] >= passMark(item.block),
+        outcome: r.length > 2 ? outcomesOf(item.block)[r[2]] : null,
+      };
+    });
+  }
+
+  // The LMS status for this progress. Every lesson must be done, and then the pass marks decide.
+  function courseStatus() {
+    if (allLessons.length === 0 || !allLessons.every(isDone)) return "incomplete";
+    if (gradedQuizzes.length === 0) return "completed";
+    var passed = gradedQuizzes.every(function (item) {
+      var r = resultOf(item);
+      return !!r && r.passed;
+    });
+    return passed ? "passed" : "failed";
+  }
+
+  // Runs after every change, so the LMS is up to date however the course is closed.
+  function saveProgress() {
+    if (!SCORM) return;
+    SCORM.set("cmi.suspend_data", encodeProgress());
+    var status = courseStatus();
+    // A pass the LMS already holds is not taken back, for example when it returns no suspend_data.
+    if (!passedBefore || status === successStatus) {
+      SCORM.set("cmi.core.lesson_status", status);
+      if (status !== "incomplete" && gradedQuizzes.length > 0) {
+        var total = gradedQuizzes.reduce(function (sum, item) {
+          var r = resultOf(item);
+          return sum + (r ? r.scorePct : 0);
+        }, 0);
+        SCORM.set("cmi.core.score.min", "0");
+        SCORM.set("cmi.core.score.max", "100");
+        SCORM.set("cmi.core.score.raw", String(Math.round(total / gradedQuizzes.length)));
+      }
+    }
+    SCORM.save();
+  }
+
+  var successStatus = gradedQuizzes.length > 0 ? "passed" : "completed";
+  var passedBefore = !!SCORM && SCORM.get("cmi.core.lesson_status") === successStatus;
+  var completed = {};
+  loadProgress();
 
   function escapeHtml(str) {
     var div = document.createElement("div");
@@ -193,59 +319,21 @@
     }
   }
 
-  // A lesson is "done" once markComplete() has been called for it, same as
-  // before blocks existed. Per-block quiz results (a lesson can now hold
-  // more than one quiz block) live nested under that same completed[lessonId]
-  // entry rather than in a separate top-level map, so the whole thing still
-  // round-trips through the one localStorage blob.
   function recordQuizResult(lessonId, blockId, result) {
-    var entry = completed[lessonId] || {};
-    entry.blocks = entry.blocks || {};
-    entry.blocks[blockId] = result;
-    completed[lessonId] = entry;
+    stateOf(lessonId).blocks[blockId] = result;
+    delete retrying[blockId];
     saveProgress();
     render();
   }
 
   function markComplete(lessonId) {
-    var entry = completed[lessonId] || {};
-    entry.done = true;
-    completed[lessonId] = entry;
+    stateOf(lessonId).done = true;
     saveProgress();
-    reportProgressToScorm();
     render();
   }
 
-  function reportProgressToScorm() {
-    if (!SCORM) return;
-    var doneCount = Object.keys(completed).filter(function (id) {
-      return completed[id] && completed[id].done;
-    }).length;
-    if (allLessons.length > 0 && doneCount >= allLessons.length) {
-      SCORM.set("cmi.core.lesson_status", "completed");
-      var quizScores = [];
-      allLessons.forEach(function (l) {
-        var blockResults = (completed[l.id] && completed[l.id].blocks) || {};
-        Object.keys(blockResults).forEach(function (blockId) {
-          if (typeof blockResults[blockId].scorePct === "number" && blockResults[blockId].graded !== 0) {
-            quizScores.push(blockResults[blockId].scorePct);
-          }
-        });
-      });
-      if (quizScores.length > 0) {
-        var avg = Math.round(quizScores.reduce(function (a, b) { return a + b; }, 0) / quizScores.length);
-        SCORM.set("cmi.core.score.raw", String(avg));
-      }
-    } else {
-      SCORM.set("cmi.core.lesson_status", "incomplete");
-    }
-    SCORM.save();
-  }
-
   function renderSidebar() {
-    var doneCount = Object.keys(completed).filter(function (id) {
-      return completed[id] && completed[id].done;
-    }).length;
+    var doneCount = allLessons.filter(isDone).length;
     var pct = allLessons.length ? Math.round((doneCount / allLessons.length) * 100) : 0;
 
     var html = "";
@@ -445,10 +533,7 @@
   }
 
   function confirmAcknowledgement(lessonId, blockId) {
-    var entry = completed[lessonId] || {};
-    entry.acks = entry.acks || {};
-    entry.acks[blockId] = true;
-    completed[lessonId] = entry;
+    stateOf(lessonId).acks[blockId] = true;
     saveProgress();
     render();
   }
@@ -615,7 +700,9 @@
     // blockId (not lessonId) since a lesson can now hold more than one quiz.
     var lessonState = completed[lesson.id];
     var existing = lessonState && lessonState.blocks && lessonState.blocks[block.id];
-    if (existing && typeof existing.scorePct === "number") {
+    if (existing && !retrying[block.id]) {
+      // The same limit as in the app. 0 or nothing means no limit.
+      var canRetry = !existing.passed && !(block.maxAttempts > 0 && existing.tries >= block.maxAttempts);
       return (
         '<div class="st-quiz-result ' +
         (existing.passed ? "pass" : "fail") +
@@ -624,7 +711,8 @@
         "% — " +
         (existing.passed ? "Passed" : "Not passed") +
         (existing.outcome ? " · Your result: " + escapeHtml(existing.outcome) : "") +
-        "</div>"
+        "</div>" +
+        (canRetry ? '<p><button type="button" class="st-btn st-secondary st-retry" data-block-id="' + escapeHtml(block.id) + '">Try again</button></p>' : "")
       );
     }
 
@@ -709,6 +797,12 @@
   // submit handler, scoped by data-block-id — a lesson can hold more than
   // one quiz block now, so wiring "the" quiz form (singular) isn't enough.
   function wireQuizzes(lesson) {
+    Array.prototype.forEach.call(document.querySelectorAll(".st-retry"), function (button) {
+      button.addEventListener("click", function () {
+        retrying[button.getAttribute("data-block-id")] = true;
+        render();
+      });
+    });
     var forms = document.querySelectorAll(".quiz-form");
     for (var i = 0; i < forms.length; i++) {
       wireQuizForm(lesson, forms[i]);
@@ -736,13 +830,13 @@
       });
       var scorePct = graded === 0 ? 100 : Math.round((correctCount / graded) * 100);
       var outcome = personalityOutcome(questions, answers);
-      var passingScorePct = typeof block.passingScorePct === "number" ? block.passingScorePct : 0;
-      var passed = scorePct >= passingScorePct;
+      var passed = scorePct >= passMark(block);
+      var earlier = resultOf({ lessonId: lesson.id, block: block });
 
       // recordQuizResult() triggers a full re-render; renderQuiz() reads
       // the result back out of `completed` on that next render (see
       // above) — there's no DOM node here worth writing to first.
-      recordQuizResult(lesson.id, blockId, { scorePct: scorePct, passed: passed, outcome: outcome, graded: graded });
+      recordQuizResult(lesson.id, blockId, { scorePct: scorePct, passed: passed, outcome: outcome, tries: (earlier ? earlier.tries : 0) + 1 });
     });
   }
 
@@ -812,9 +906,6 @@
   render();
 
   window.addEventListener("beforeunload", function () {
-    if (SCORM) {
-      reportProgressToScorm();
-      SCORM.quit();
-    }
+    if (SCORM) SCORM.quit();
   });
 })();

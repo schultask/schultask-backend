@@ -10,6 +10,7 @@ const STATUS_NAMES: Record<number, string> = {
   415: 'Unsupported Media Type',
   422: 'Unprocessable Entity',
   502: 'Bad Gateway',
+  503: 'Service Unavailable',
   429: 'Too Many Requests',
 };
 

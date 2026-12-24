@@ -31,3 +31,40 @@ jobs:
       - run: npm run lint
 
       - run: npm test
+
+  e2e:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: fix
+          POSTGRES_PASSWORD: fix
+          POSTGRES_DB: fix
+        ports: ['55440:5432']
+        options: --health-cmd "pg_isready -U fix" --health-interval 5s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ['56390:6379']
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      # Not a service: a service container cannot be given the `server /data` command.
+      - run: docker run -d -p 59040:9000 -e MINIO_ROOT_USER=fixfixfix -e MINIO_ROOT_PASSWORD=fixfixfix cgr.dev/chainguard/minio:latest server /data
+
+      - run: npm ci
+
+      - run: npx prisma generate
+
+      - run: test/env.sh npx prisma migrate deploy
+
+      - run: test/env.sh npx prisma db seed
+
+      - run: AI_STUB=1 test/env.sh npm run test:e2e

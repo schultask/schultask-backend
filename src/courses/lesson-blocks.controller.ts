@@ -120,12 +120,9 @@ export class LessonBlocksController {
     return this.courses.setBlockContent(req.ability, moduleId, lessonId, blockId, file);
   }
 
-  // Builder-preview path only, gated the same as every other course:read
-  // route in this controller — see CoursesService.getBlockContentStream for
-  // why the learner-facing player uses a different, enrollment-scoped route
-  // instead of this one.
+  // Builder preview only. The player uses the enrollment-scoped route instead.
   @Get(':blockId/content')
-  @CheckAbility('read', 'Course')
+  @CheckAbility('update', 'Course')
   async getContent(
     @Req() req: AbilityRequest,
     @Param('moduleId') moduleId: string,

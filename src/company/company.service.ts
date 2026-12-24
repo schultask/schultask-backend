@@ -113,6 +113,9 @@ export class CompanyService {
         processors: [
           { name: 'Schultask hosting', purpose: 'Application and database', region },
           { name: 'Email delivery', purpose: 'Assignment and reminder emails', region: 'EU' },
+          ...(this.config.get<string>('CLOUDFLARE_TUNNEL')
+            ? [{ name: 'Cloudflare', purpose: 'Tunnel between the internet and our servers. All web traffic passes through it.', region: 'Worldwide' }]
+            : []),
           ...(this.config.get<string>('OPENSERP_URL')
             ? [{ name: 'Web search (self-hosted)', purpose: 'AI chat searches the web when a company switches it on. Only the short search words leave our servers.', region }]
             : []),

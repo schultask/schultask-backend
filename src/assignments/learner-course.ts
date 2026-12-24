@@ -23,14 +23,14 @@ export function quizAttemptLimit(content: QuizContent, grantedAttempts: number) 
 }
 
 // What a learner may do with one quiz, given how many times they submitted it,
-// whether they passed, and their limit (0 = unlimited, the default: most courses
-// inform, and a quiz there is practice). Submitting stops at the limit. On a
-// limited quiz the answer key opens only once it is passed or the attempts are
-// used up, so it cannot be read first and then used to pass. An unlimited quiz
-// has nothing to protect, so it gives live feedback after each question.
-export function quizAccess(attemptsMade: number, passed: boolean, limit: number) {
+// whether they passed, their limit (0 = unlimited) and the pass mark (0 = none).
+// Submitting stops at the limit. The answer key stays closed until the quiz is
+// passed or the attempts are used up, so it cannot be read first and then used
+// to pass (FA2.2.17). A quiz with no limit and no pass mark proves nothing and
+// gates nothing, so it gives live feedback after each question.
+export function quizAccess(attemptsMade: number, passed: boolean, limit: number, passMarkPct: number) {
   const exhausted = limit > 0 && attemptsMade >= limit;
-  return { canSubmit: !exhausted, canSeeAnswers: limit === 0 || passed || exhausted };
+  return { canSubmit: !exhausted, canSeeAnswers: passed || exhausted || (limit === 0 && passMarkPct === 0) };
 }
 
 export type QuizQuestion = {
@@ -154,7 +154,7 @@ export function learnerProgress(
               passMarkPct: quiz.content.passingScorePct ?? 0,
               attempt: Math.min((quizAttempts.get(quiz.blockId) ?? 0) + 1, quizAttemptLimit(quiz.content, grantedAttempts.get(quiz.blockId) ?? 0) || Infinity),
               maxAttempts: quizAttemptLimit(quiz.content, grantedAttempts.get(quiz.blockId) ?? 0),
-              exhausted: !quizAccess(quizAttempts.get(quiz.blockId) ?? 0, false, quizAttemptLimit(quiz.content, grantedAttempts.get(quiz.blockId) ?? 0)).canSubmit,
+              exhausted: !quizAccess(quizAttempts.get(quiz.blockId) ?? 0, false, quizAttemptLimit(quiz.content, grantedAttempts.get(quiz.blockId) ?? 0), quiz.content.passingScorePct ?? 0).canSubmit,
               timed: false,
             }
           : null,

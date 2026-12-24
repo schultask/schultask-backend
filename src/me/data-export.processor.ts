@@ -37,6 +37,7 @@ export class DataExportProcessor extends WorkerHost {
         enrollments: { select: { courseId: true, status: true, progressPct: true, startedAt: true, completedAt: true, course: { select: { title: true } } } },
         lessonNotes: { select: { lessonId: true, body: true, updatedAt: true } },
         certificates: { select: { id: true, courseTitle: true, completedAt: true, validUntil: true, quizScorePct: true } },
+        acknowledgements: { select: { courseTitle: true, courseVersion: true, statement: true, confirmedAt: true } },
         notifications: { select: { type: true, courseTitle: true, dueDate: true, createdAt: true, readAt: true } },
       },
     });

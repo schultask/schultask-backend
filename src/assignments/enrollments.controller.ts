@@ -138,7 +138,7 @@ export class EnrollmentsController {
   // Manager/admin view of a course's enrollments — scoped by resolving the
   // course through CASL (see AssignmentsService.findEnrollmentsForCourse).
   @Get('courses/:courseId/enrollments')
-  @CheckAbility('read', 'Course')
+  @CheckAbility('update', 'Course')
   async findForCourse(@Req() req: AbilityRequest, @CurrentUser() user: CurrentUserPayload, @Param('courseId') courseId: string) {
     if (!(await this.named.canSee(user.id, user.orgId))) {
       throw apiError(HttpStatus.FORBIDDEN, 'named_results_restricted', 'Named results are for admins.');

@@ -25,6 +25,7 @@ model Organization {
   dailyActiveUsers              DailyActiveUsers[]
   invites                       Invite[]
   certificates                  Certificate[]
+  acknowledgements              Acknowledgement[]
   notifications                 Notification[]
   // Printed on certificates; edited in company settings.
   signerName                    String?            @map("signer_name")
@@ -44,7 +45,7 @@ model Organization {
   // Company settings.
   logoKey                       String?            @map("logo_key")
   logoUpdatedAt                 DateTime?          @map("logo_updated_at")
-  defaultLanguage               String             @default("en") @map("default_language")
+  defaultLanguage               String             @default("de") @map("default_language")
   timeZone                      String             @default("Europe/Berlin") @map("time_zone")
   contactEmail                  String?            @map("contact_email")
   defaultRemindersOn            Boolean            @default(true) @map("default_reminders_on")
@@ -99,6 +100,7 @@ model User {
   createdAt              DateTime  @default(now()) @map("created_at")
 
   organization       Organization       @relation(fields: [orgId], references: [id])
+  acknowledgements   Acknowledgement[]
   userRoles          UserRole[]
   createdCourses     Course[]
   createdAssignments Assignment[]
@@ -601,6 +603,27 @@ model LessonNote {
 // so it stays verifiable and unchanged after the course is edited or the
 // account is deleted (userId then becomes null and the holder name is no
 // longer shown). The id doubles as the public verify code.
+// Proof that a learner confirmed a statement (FA2.2.18). Written once, kept when the course repeats or
+// changes, so it copies the words instead of pointing at the block. Removed when the person is erased.
+model Acknowledgement {
+  id            String   @id @default(uuid())
+  orgId         String   @map("org_id")
+  userId        String   @map("user_id")
+  courseId      String   @map("course_id")
+  courseTitle   String   @map("course_title")
+  courseVersion Int      @map("course_version")
+  blockId       String   @map("block_id")
+  statement     String
+  confirmedAt   DateTime @default(now()) @map("confirmed_at")
+
+  organization Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([orgId])
+  @@index([userId])
+  @@map("acknowledgements")
+}
+
 model Certificate {
   id              String    @id // "SCH-2026-04817"
   orgId           String    @map("org_id")

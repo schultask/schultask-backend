@@ -75,7 +75,10 @@ export class CompanyDataService {
   @Cron('30 3 * * *')
   async sweep() {
     const orgs = await this.prisma.organization.findMany({ where: { deletionRequestedAt: { not: null } }, select: { id: true } });
-    for (const { id } of orgs) await this.purge(id);
+    for (const { id } of orgs) {
+      // One company that fails must not keep the others stored.
+      await this.purge(id).catch((err: Error) => this.logger.error(`Purge of company ${id} failed: ${err.message}`));
+    }
   }
 
   async purge(orgId: string) {
@@ -155,7 +158,7 @@ export class CompanyDataService {
   private async collect(orgId: string) {
     const where = { orgId };
     const viaUser = { user: { orgId } };
-    const [organization, users, roles, teams, invites, courses, assignments, enrollments, lessonNotes, certificates, notifications, dailyActiveUsers, courseStats, auditLogs, invoices, addons, seatRequests, aiDraftLogs] = await Promise.all([
+    const [organization, users, roles, teams, invites, courses, assignments, enrollments, lessonNotes, certificates, notifications, dailyActiveUsers, courseStats, auditLogs, invoices, addons, seatRequests, aiDraftLogs, acknowledgements] = await Promise.all([
       this.prisma.organization.findUniqueOrThrow({ where: { id: orgId } }),
       this.prisma.user.findMany({ where, omit: { passwordHash: true }, include: { userRoles: true, teamMemberships: true } }),
       this.prisma.role.findMany({ where, include: { rolePermissions: { include: { permission: true } } } }),
@@ -174,6 +177,7 @@ export class CompanyDataService {
       this.prisma.addon.findMany({ where }),
       this.prisma.seatRequest.findMany({ where }),
       this.prisma.aiDraftLog.findMany({ where }),
+      this.prisma.acknowledgement.findMany({ where }),
     ]);
     const learningEvents = [];
     for (let cursor: string | undefined; ; ) {
@@ -182,6 +186,6 @@ export class CompanyDataService {
       if (page.length < BATCH) break;
       cursor = page[page.length - 1].id;
     }
-    return { organization, users, roles, teams, invites, courses, assignments, enrollments, lessonNotes, certificates, notifications, learningEvents, dailyActiveUsers, courseCompletionStats: courseStats, auditLogs, invoices, addons, seatRequests, aiDraftLogs };
+    return { organization, users, roles, teams, invites, courses, assignments, enrollments, lessonNotes, certificates, notifications, learningEvents, dailyActiveUsers, courseCompletionStats: courseStats, auditLogs, invoices, addons, seatRequests, aiDraftLogs, acknowledgements };
   }
 }

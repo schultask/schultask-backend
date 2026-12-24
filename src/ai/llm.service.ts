@@ -1,6 +1,7 @@
-import { Injectable } from '@nestjs/common';
+import { HttpStatus, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import OpenAI from 'openai';
+import { apiError } from '../common/api-error';
 import { ChatOpenAI } from '@langchain/openai';
 import { GenerateOutlineSectionDto } from './dto/generate-outline.dto';
 import { sanitizeLessonHtml } from './sanitize-html';
@@ -134,6 +135,16 @@ export class LlmService {
   // so the AI flows can be run without a provider key.
   get stubbed() {
     return this.config.get<string>('AI_STUB') === '1' && this.config.get<string>('NODE_ENV') !== 'production';
+  }
+
+  // Rejects up front when the server has no usable provider, so that nothing is charged for a call that cannot be made.
+  assertConfigured() {
+    if (this.stubbed) return;
+    try {
+      this.providerConfig();
+    } catch {
+      throw apiError(HttpStatus.SERVICE_UNAVAILABLE, 'ai_not_configured', 'AI features are not set up on this server.');
+    }
   }
 
   // The one place that calls the provider. `json` asks for a reply that

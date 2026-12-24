@@ -3,11 +3,17 @@ import { Cron } from '@nestjs/schedule';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { addMonths } from './add-months';
+import { startNewRun } from './runs';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+// How long a learner has for a repeat, and when the reminder starts.
+const REPEAT_DUE_DAYS = 30;
+const REPEAT_REMIND_DAYS = 7;
 
 // FA3.1.5: a mandatory course repeats at its interval. "Mandatory" means the learner was assigned it.
 // Once `repeatEveryMonths` have passed since the learner completed the course, the enrollment starts
-// a new run: progress is cleared, the old certificate is kept as a record of the earlier run, and the
-// learner is told. Running it again changes nothing for a run that has already restarted.
+// a new run with its own due date, and the learner is told. Running it again changes nothing for a run
+// that has already restarted.
 @Injectable()
 export class CourseRepeatService {
   private readonly logger = new Logger(CourseRepeatService.name);
@@ -42,25 +48,38 @@ export class CourseRepeatService {
     });
     const mandatory = new Set(assigned.map((a) => `${a.userId}:${a.assignment.courseId}`));
 
-    let restarted = 0;
-    for (const e of due.filter((x) => mandatory.has(`${x.userId}:${x.courseId}`))) {
-      const done = await this.prisma.$transaction(async (tx) => {
-        // The status and completion date are part of the match, so a second run (or a learner who
-        // already restarted) matches nothing.
-        const moved = await tx.enrollment.updateMany({
-          where: { id: e.id, status: 'completed', completedAt: e.completedAt },
-          data: { status: 'not_started', progressPct: 0, startedAt: null, completedAt: null, cycleStartedAt: now },
+    // The repeat is a real assignment, so it has a due date and shows up in lists, reminders and overdue
+    // counts like any other. Restarting and assigning share one transaction, so a run never restarts
+    // without its due date.
+    const dueDate = new Date(new Date(now.getTime() + REPEAT_DUE_DAYS * DAY_MS).toISOString().slice(0, 10));
+    const toRestart = due.filter((x) => mandatory.has(`${x.userId}:${x.courseId}`));
+    let count = 0;
+    for (const courseId of new Set(toRestart.map((e) => e.courseId))) {
+      const { course, user } = toRestart.find((e) => e.courseId === courseId)!;
+      const restarted = await this.prisma.$transaction(async (tx) => {
+        const runs: typeof toRestart = [];
+        for (const e of toRestart.filter((x) => x.courseId === courseId)) {
+          if (await startNewRun(tx, e, now)) runs.push(e);
+        }
+        if (runs.length === 0) return runs;
+        const previous = await tx.assignment.findFirstOrThrow({ where: { courseId, orgId: user.orgId }, orderBy: { createdAt: 'desc' } });
+        await tx.assignment.create({
+          data: {
+            orgId: user.orgId,
+            courseId,
+            createdBy: previous.createdBy,
+            dueDate,
+            targetLabel: 'Repeat',
+            remindDaysBefore: REPEAT_REMIND_DAYS,
+            targets: { createMany: { data: runs.map((e) => ({ userId: e.userId })) } },
+          },
         });
-        if (moved.count === 0) return false;
-        await tx.certificate.updateMany({ where: { enrollmentId: e.id }, data: { enrollmentId: null } });
-        await tx.blockCompletion.deleteMany({ where: { enrollmentId: e.id } });
-        await tx.lessonOpening.deleteMany({ where: { enrollmentId: e.id } });
-        return true;
+        return runs;
       });
-      if (!done) continue;
-      restarted++;
-      await this.notifications.notifyAssigned(e.user.orgId, e.course, null, [{ id: e.id, userId: e.userId }]);
+      if (restarted.length === 0) continue;
+      count += restarted.length;
+      await this.notifications.notifyAssigned(user.orgId, course, dueDate, restarted.map((e) => ({ id: e.id, userId: e.userId })));
     }
-    return restarted;
+    return count;
   }
 }
