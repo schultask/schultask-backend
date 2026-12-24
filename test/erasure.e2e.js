@@ -60,9 +60,15 @@ describe('erasure of deleted people', () => {
     const other = await (await h.company()).person('learner');
     const file = await exportFile(a.author);
     const before = await h.db.course.findUniqueOrThrow({ where: { id: a.c.course.id } });
+    const elsewhere = await h.company();
+    const host = await elsewhere.person('admin');
+    const theirs = await h.db.invite.create({
+      data: { orgId: elsewhere.org.id, email: a.author.email, role: 'learner', invitedById: host.id, tokenHash: `theirs-${a.org.id}`, expiresAt: LONG_AGO },
+    });
     await expire(a.author, other);
 
     await me.purgeDeleted();
+    assert.ok(await h.db.invite.findUnique({ where: { id: theirs.id } }), 'another company keeps its own rows');
 
     assert.equal(await stored(a.author, other), 0);
     assert.equal(await exists(file), false);
@@ -115,7 +121,8 @@ describe('erasure of deleted people', () => {
 
   it('keeps going when one person cannot be erased, and erases them on a later night', async (t) => {
     const stuck = await (await h.company()).person('learner', 'stuck');
-    const fine = await (await h.company()).person('learner', 'fine');
+    const lone = await h.company();
+    const fine = await lone.person('learner', 'fine');
     await expire(stuck, fine);
     const deletePrefix = storage.deletePrefix.bind(storage);
     const broken = t.mock.method(storage, 'deletePrefix', async (prefix) => {
@@ -125,6 +132,7 @@ describe('erasure of deleted people', () => {
 
     await me.purgeDeleted();
     assert.deepEqual([await stored(stuck), await stored(fine)], [1, 0]);
+    assert.equal(await h.db.user.count({ where: { orgId: lone.org.id } }), 0, 'no stand-in account for someone who owned nothing');
 
     broken.mock.restore();
     await me.purgeDeleted();
