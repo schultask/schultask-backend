@@ -20,26 +20,32 @@ describe('PDFs keep non-German names and speak the company language', () => {
 
   const setLanguage = (defaultLanguage) => h.db.organization.update({ where: { id: admin.orgId }, data: { defaultLanguage } });
 
-  async function pdfText(path, who) {
+  async function pdfDocument(path, who) {
     const res = await fetch((await h.app.getUrl()) + path, { headers: { authorization: `Bearer ${who.token}` } });
     assert.equal(res.status, 200, path);
-    const { extractText, getDocumentProxy } = await import('unpdf');
-    const { text, totalPages } = await extractText(await getDocumentProxy(new Uint8Array(await res.arrayBuffer())), { mergePages: true });
-    assert.equal(totalPages, 1);
-    return text;
+    const { getDocumentProxy } = await import('unpdf');
+    const pdf = await getDocumentProxy(new Uint8Array(await res.arrayBuffer()));
+    assert.equal(pdf.numPages, 1);
+    return pdf;
   }
 
-  async function certificate(holderName) {
+  async function pdfText(path, who) {
+    const { extractText } = await import('unpdf');
+    return (await extractText(await pdfDocument(path, who), { mergePages: true })).text;
+  }
+
+  async function createCertificate(holderName, courseTitle = 'Ochrona przed pożarem') {
     const id = `SCH-2026-${String(Date.now() % 100000).padStart(5, '0')}${++seq}`;
     await h.db.certificate.create({
       data: {
-        id, orgId: admin.orgId, userId: learner.id, holderName, courseId: 'c', courseTitle: 'Ochrona przed pożarem', courseVersion: 1,
+        id, orgId: admin.orgId, userId: learner.id, holderName, courseId: 'c', courseTitle, courseVersion: 1,
         moduleCount: 1, durationMinutes: 19, quizScorePct: 100, completedAt: new Date('2026-12-24'), validUntil: new Date('2027-12-24'),
         signerName: 'Gülşen Çelik', signerTitle: 'Ausbildungsleiterin',
       },
     });
-    return pdfText(`/certificates/${id}/pdf`, learner);
+    return `/certificates/${id}/pdf`;
   }
+  const certificate = async (holderName) => pdfText(await createCertificate(holderName), learner);
 
   const assertHas = (text, parts) => {
     for (const part of parts) assert.ok(text.includes(part), `"${part}" not in: ${text}`);
@@ -62,6 +68,18 @@ describe('PDFs keep non-German names and speak the company language', () => {
     const text = await certificate(HOLDERS[0]);
     assertHas(text, ['Teilnahmebescheinigung', 'Abgeschlossen am 24.12.2026', 'Abschlussquiz 100 %', 'Gültig bis 24.12.2027', 'Prüfen unter']);
     assert.ok(!/Certificate|certifies|Completed|Valid until/.test(text), text);
+  });
+
+  it('keeps a course title of two lines clear of the line below it', async () => {
+    await setLanguage('de');
+    const title = 'Datenschutz-Grundverordnung: personenbezogene Daten im Arbeitsalltag sicher verarbeiten und schützen';
+    const pdf = await pdfDocument(await createCertificate(HOLDERS[0], title), learner);
+    const { items } = await (await pdf.getPage(1)).getTextContent();
+    // PDF y runs upwards from the bottom of the page.
+    const titleLines = items.filter((i) => i.str.trim() && title.includes(i.str.trim()));
+    const facts = items.find((i) => i.str.includes('Abgeschlossen am'));
+    assert.equal(new Set(titleLines.map((i) => i.transform[5])).size, 2);
+    assert.ok(facts.transform[5] + facts.height < Math.min(...titleLines.map((i) => i.transform[5])), 'the facts line overlaps the course title');
   });
 
   it('gives a German company a German signer title when none is set', async () => {

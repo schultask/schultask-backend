@@ -54,6 +54,12 @@ export class CertificatesService {
     return `${this.config.get<string>('FRONTEND_ORIGIN', 'http://localhost:3000')}/verify/${id}`;
   }
 
+  // The certificate is the company's document, so it follows the company's language, not the reader's.
+  async languageOf(orgId: string) {
+    const org = await this.prisma.organization.findUniqueOrThrow({ where: { id: orgId }, select: { defaultLanguage: true } });
+    return org.defaultLanguage === 'de' ? ('de' as const) : ('en' as const);
+  }
+
   async toDto(cert: Certificate) {
     const org = await this.prisma.organization.findUniqueOrThrow({ where: { id: cert.orgId } });
     return {
@@ -120,7 +126,7 @@ export class CertificatesService {
       completedAt,
       validUntil,
       signerName: user.organization.signerName ?? author.name,
-      signerTitle: user.organization.signerTitle ?? 'Course owner',
+      signerTitle: user.organization.signerTitle ?? (user.organization.defaultLanguage === 'de' ? 'Kursverantwortung' : 'Course owner'),
     };
 
     // The id is a random 5-digit number per year (not a running counter), so

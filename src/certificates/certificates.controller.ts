@@ -42,7 +42,7 @@ export class CertificatesController {
     const dto = await this.certificates.toDto(cert);
     res.type('application/pdf');
     res.setHeader('Content-Disposition', `attachment; filename="${cert.id}.pdf"`);
-    renderCertificatePdf(dto).pipe(res);
+    renderCertificatePdf(dto, await this.certificates.languageOf(cert.orgId)).pipe(res);
   }
 
   @Post('certificates/:id/share')
