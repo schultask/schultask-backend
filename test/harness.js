@@ -3,6 +3,7 @@ const { ValidationPipe } = require('@nestjs/common');
 const { NestFactory } = require('@nestjs/core');
 const bcrypt = require('bcrypt');
 const { AppModule } = require('../dist/app.module');
+const { REDIS_CLIENT } = require('../dist/redis/redis.module');
 const { PrismaService } = require('../dist/prisma/prisma.service');
 
 const PASSWORD = 'Zq7!vLm2#pTx9wRb';
@@ -27,7 +28,10 @@ async function startApp() {
     return { status: res.status, data };
   }
 
+  // Every test signs in from one address, so the sign-in limit is cleared first (throwaway Redis only).
   async function login(email) {
+    const redis = app.get(REDIS_CLIENT);
+    for (const key of await redis.keys('rate:*')) await redis.del(key);
     const res = await api('POST', '/auth/login', undefined, { email, password: PASSWORD });
     if (!res.data.accessToken) throw new Error(`login ${email}: ${JSON.stringify(res.data)}`);
     const user = await db.user.findFirstOrThrow({ where: { email } });
