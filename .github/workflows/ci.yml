@@ -57,7 +57,7 @@ jobs:
           cache: npm
 
       # Not a service: a service container cannot be given the `server /data` command.
-      - run: docker run -d -p 59040:9000 -e MINIO_ROOT_USER=fixfixfix -e MINIO_ROOT_PASSWORD=fixfixfix quay.io/minio/minio:latest server /data
+      - run: docker run -d -p 59040:9000 -e MINIO_ROOT_USER=fixfixfix -e MINIO_ROOT_PASSWORD=fixfixfix cgr.dev/chainguard/minio:latest server /data
 
       - run: npm ci
 
