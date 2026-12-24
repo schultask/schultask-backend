@@ -62,6 +62,7 @@ export function exportBlock(block: ExportBlockRow, assets: ExportAsset[]): Recor
         scenario: block.type === 'practice' ? text(json.scenario) || undefined : undefined,
         questions: Array.isArray(json.questions) ? json.questions : [],
         passingScorePct: typeof json.passingScorePct === 'number' ? json.passingScorePct : undefined,
+        maxAttempts: block.type === 'quiz' && typeof json.maxAttempts === 'number' ? json.maxAttempts : undefined,
       };
     case 'image':
       return {
