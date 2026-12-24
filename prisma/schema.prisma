@@ -45,7 +45,7 @@ model Organization {
   // Company settings.
   logoKey                       String?            @map("logo_key")
   logoUpdatedAt                 DateTime?          @map("logo_updated_at")
-  defaultLanguage               String             @default("en") @map("default_language")
+  defaultLanguage               String             @default("de") @map("default_language")
   timeZone                      String             @default("Europe/Berlin") @map("time_zone")
   contactEmail                  String?            @map("contact_email")
   defaultRemindersOn            Boolean            @default(true) @map("default_reminders_on")
