@@ -59,6 +59,9 @@ export class StorageService implements OnModuleInit {
   async deletePrefix(prefix: string): Promise<void> {
     const names: string[] = [];
     for await (const obj of this.minio.listObjectsV2(this.bucket, prefix, true)) if (obj.name) names.push(obj.name);
-    if (names.length) await this.minio.removeObjects(this.bucket, names);
+    if (!names.length) return;
+    // MinIO reports objects it could not remove in the result instead of throwing.
+    const failed = await this.minio.removeObjects(this.bucket, names);
+    if (failed.length) throw new Error(`Could not remove ${failed.length} object(s) under ${prefix}`);
   }
 }

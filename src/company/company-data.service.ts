@@ -75,7 +75,10 @@ export class CompanyDataService {
   @Cron('30 3 * * *')
   async sweep() {
     const orgs = await this.prisma.organization.findMany({ where: { deletionRequestedAt: { not: null } }, select: { id: true } });
-    for (const { id } of orgs) await this.purge(id);
+    for (const { id } of orgs) {
+      // One company that fails must not keep the others stored.
+      await this.purge(id).catch((err: Error) => this.logger.error(`Purge of company ${id} failed: ${err.message}`));
+    }
   }
 
   async purge(orgId: string) {

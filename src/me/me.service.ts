@@ -12,6 +12,7 @@ import { CompanyService } from '../company/company.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { effectiveRole } from '../users/role-name';
 import { REDIS_CLIENT } from '../redis/redis.module';
+import { StorageService } from '../storage/storage.service';
 import { DeleteMeDto } from './dto/delete-me.dto';
 import { UpdateMeDto } from './dto/update-me.dto';
 import { DATA_EXPORT_QUEUE, EXPORT_LINK_DAYS, exportLinkKey, PURGE_AFTER_DAYS } from './me.constants';
@@ -27,6 +28,7 @@ export class MeService {
     private readonly sessions: SessionService,
     private readonly company: CompanyService,
     private readonly audit: AuditService,
+    private readonly storage: StorageService,
     @InjectQueue(DATA_EXPORT_QUEUE) private readonly exportQueue: Queue<{ userId: string }>,
     @Inject(REDIS_CLIENT) private readonly redis: Redis,
   ) {}
@@ -103,19 +105,67 @@ export class MeService {
     await this.audit.log({ orgId: user.orgId, userId, action: 'user.deleted', objectType: 'user', objectId: userId });
   }
 
+  // One person at a time, so one that fails does not keep everyone else (in
+  // every company) stored; it is tried again the next night. A company that is
+  // being deleted is left to its own purge.
   @Cron('0 3 * * *')
   async purgeDeleted() {
     const cutoff = new Date(Date.now() - PURGE_AFTER_DAYS * DAY_MS);
-    const users = await this.prisma.user.findMany({ where: { deletedAt: { lt: cutoff } }, select: { id: true, orgId: true } });
-    for (const { id, orgId } of users) {
-      // Events have no cascade (they are an append-only log), so they go
-      // first; the rest of the learner's rows cascade from the user.
-      await this.prisma.$transaction([
-        this.prisma.learningEvent.deleteMany({ where: { userId: id } }),
-        this.prisma.user.delete({ where: { id } }),
-      ]);
-      await this.audit.log({ orgId, userId: id, action: 'user.purged', objectType: 'user', objectId: id });
+    const users = await this.prisma.user.findMany({
+      where: { deletedAt: { lt: cutoff }, organization: { deletionRequestedAt: null } },
+      select: { id: true, orgId: true, email: true },
+    });
+    let purged = 0;
+    for (const user of users) {
+      try {
+        await this.purge(user);
+        purged++;
+      } catch (err) {
+        this.logger.error(`Purge of account ${user.id} failed: ${(err as Error).message}`);
+      }
     }
-    if (users.length) this.logger.log(`Purged ${users.length} deleted account(s)`);
+    if (users.length) this.logger.log(`Purged ${purged} of ${users.length} deleted account(s)`);
+  }
+
+  private async purge({ id, orgId, email }: { id: string; orgId: string; email: string }) {
+    // Files first: once the row is gone, nothing would try them again.
+    await this.storage.deletePrefix(`exports/${id}/`);
+    // Courses, assignments, invites and events do not cascade from the user.
+    // The company keeps the first three, so they get a new owner.
+    const heir = await this.heirOf(orgId);
+    await this.prisma.$transaction([
+      // Raw, so that a change of owner does not move updatedAt.
+      this.prisma.$executeRaw`UPDATE courses SET created_by = ${heir} WHERE created_by = ${id}`,
+      this.prisma.assignment.updateMany({ where: { createdBy: id }, data: { createdBy: heir } }),
+      // The person's own invitation holds their name and address.
+      this.prisma.invite.deleteMany({ where: { email: email.toLowerCase() } }),
+      this.prisma.invite.updateMany({ where: { invitedById: id }, data: { invitedById: heir } }),
+      this.prisma.learningEvent.deleteMany({ where: { userId: id } }),
+      this.prisma.user.delete({ where: { id } }),
+    ]);
+    await this.audit.log({ orgId, userId: id, action: 'user.purged', objectType: 'user', objectId: id });
+  }
+
+  // The company owner, else an active administrator, else a stand-in account
+  // that nobody can sign in to.
+  private async heirOf(orgId: string) {
+    const { ownerId } = await this.prisma.organization.findUniqueOrThrow({ where: { id: orgId }, select: { ownerId: true } });
+    const active = { orgId, deletedAt: null, deactivatedAt: null };
+    const heir =
+      (await this.prisma.user.findFirst({ where: { ...active, id: ownerId ?? '' }, select: { id: true } })) ??
+      (await this.prisma.user.findFirst({
+        where: { ...active, userRoles: { some: { role: { name: 'admin', orgId: null } } } },
+        orderBy: { createdAt: 'asc' },
+        select: { id: true },
+      }));
+    if (heir) return heir.id;
+    const email = `former-member-${orgId}@erased.invalid`;
+    const standIn = await this.prisma.user.upsert({
+      where: { email },
+      create: { orgId, email, name: 'Former member', passwordHash: '', deactivatedAt: new Date() },
+      update: {},
+      select: { id: true },
+    });
+    return standIn.id;
   }
 }
