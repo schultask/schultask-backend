@@ -14,11 +14,14 @@ import { courseTreeInclude, cycleStarts, loadLearnerActivity } from './learner-a
 import { AnswerQuestionDto } from './dto/answer-question.dto';
 import { answerFeedback, correctAnswerText, givenAnswerText, isGraded, isQuestionCorrect, learnerQuestion, personalityOutcome, recordedAnswer } from './grading';
 import { apiError } from '../common/api-error';
+import { isFromEarlierRun, startNewRun } from './runs';
+import { MIN_GROUP_ANONYMOUS } from '../company/named-results.service';
 import { AuditService } from '../audit/audit.service';
 import { GrantQuizAttemptsDto } from './dto/grant-quiz-attempts.dto';
 import {
   certificateInfo,
   completionBlocker,
+  acknowledgementText,
   courseCard,
   enrollmentProgress,
   isQuizContent,
@@ -107,6 +110,17 @@ export class AssignmentsService {
         skipDuplicates: true,
       });
 
+      // Someone whose certificate runs out before the new due date has to do the training again.
+      const expiring = await tx.enrollment.findMany({
+        where: {
+          courseId: dto.courseId,
+          userId: { in: targetIds },
+          status: 'completed',
+          certificate: { validUntil: { lt: new Date(dto.dueDate ?? new Date().toISOString().slice(0, 10)) } },
+        },
+      });
+      for (const enrollment of expiring) await startNewRun(tx, enrollment, new Date());
+
       return created;
     });
 
@@ -141,7 +155,7 @@ export class AssignmentsService {
 
   // The assignments list: one row per assignment with its completion rolled
   // up from the targets' enrollments. Totals only, no per-person detail.
-  async findAll(ability: AppAbility, page = 1) {
+  async findAll(ability: AppAbility, namedResults: boolean, page = 1) {
     const pageSize = 20;
     const where = accessibleBy(ability, 'read').Assignment;
     const [total, rows] = await Promise.all([
@@ -158,16 +172,21 @@ export class AssignmentsService {
     const enrollments = rows.length
       ? await this.prisma.enrollment.findMany({
           where: { OR: rows.map((r) => ({ courseId: r.courseId, userId: { in: r.targets.map((t) => t.userId) } })) },
-          select: { userId: true, courseId: true, status: true },
+          select: { userId: true, courseId: true, status: true, cycleStartedAt: true },
         })
       : [];
-    const done = new Set(enrollments.filter((e) => e.status === 'completed').map((e) => `${e.userId}:${e.courseId}`));
+    const byPair = new Map(enrollments.map((e) => [`${e.userId}:${e.courseId}`, e]));
     const today = new Date(new Date().toISOString().slice(0, 10));
 
     return {
       items: rows.map((r) => {
         const members = r.targets.length;
-        const completed = r.targets.filter((t) => done.has(`${t.userId}:${r.courseId}`)).length;
+        const completed = r.targets.filter((t) => {
+          const enrollment = byPair.get(`${t.userId}:${r.courseId}`);
+          return enrollment?.status === 'completed' || isFromEarlierRun(r.dueDate, enrollment);
+        }).length;
+        // The totals of a few people are those people's results (FA3.2.5).
+        const shown = namedResults || members >= MIN_GROUP_ANONYMOUS;
         const overdueCount = r.dueDate && r.dueDate < today ? members - completed : 0;
         return {
           id: r.id,
@@ -175,10 +194,12 @@ export class AssignmentsService {
           courseTitle: r.course.title,
           target: { kind: r.targetKind, label: r.targetLabel || `${members} ${members === 1 ? 'person' : 'people'}`, memberCount: members },
           dueDate: r.dueDate ? r.dueDate.toISOString().slice(0, 10) : null,
-          completionPct: members ? Math.round((completed / members) * 100) : 0,
-          overdueCount,
-          status:
-            overdueCount > 0 ? ('overdue' as const) : completed === members ? ('completed' as const) : !r.dueDate ? ('no_due_date' as const) : ('on_track' as const),
+          ...(shown && {
+            completionPct: members ? Math.round((completed / members) * 100) : 0,
+            overdueCount,
+            status:
+              overdueCount > 0 ? ('overdue' as const) : completed === members ? ('completed' as const) : !r.dueDate ? ('no_due_date' as const) : ('on_track' as const),
+          }),
           createdAt: r.createdAt.toISOString(),
         };
       }),
@@ -551,10 +572,18 @@ export class AssignmentsService {
   async acknowledgeBlock(userId: string, enrollmentId: string, lessonId: string, blockId: string) {
     const block = await this.prisma.lessonBlock.findFirst({
       where: { id: blockId, lessonId, type: 'acknowledgement', lesson: { module: { course: { enrollments: { some: { id: enrollmentId, userId } } } } } },
-      select: { id: true },
+      select: { contentJson: true, lesson: { select: { module: { select: { course: true } } } } },
     });
     if (!block) throw new NotFoundException('Block not found');
-    await this.prisma.blockCompletion.createMany({ data: [{ enrollmentId, blockId }], skipDuplicates: true });
+    const { course } = block.lesson.module;
+    await this.prisma.$transaction(async (tx) => {
+      const confirmed = await tx.blockCompletion.createMany({ data: [{ enrollmentId, blockId }], skipDuplicates: true });
+      if (confirmed.count === 0) return;
+      // The proof (FA2.2.18): who confirmed which words, and when. It outlives the run.
+      await tx.acknowledgement.create({
+        data: { orgId: course.orgId, userId, courseId: course.id, courseTitle: course.title, courseVersion: course.version, blockId, statement: acknowledgementText(block.contentJson) },
+      });
+    });
   }
 
   async completeLesson(userId: string, orgId: string, enrollmentId: string, lessonId: string) {
@@ -597,10 +626,13 @@ export class AssignmentsService {
         activity.completed.add(lessonId);
       }
 
+      // A finished run stays finished: lessons added later belong to the next run.
+      if (enrollment.status === EnrollmentStatus.completed) return enrollment;
+
       const now = new Date();
       const progressPct = enrollmentProgress(course, activity.completed);
       const status = progressPct >= 100 ? EnrollmentStatus.completed : EnrollmentStatus.in_progress;
-      if (status === EnrollmentStatus.completed && enrollment.status !== EnrollmentStatus.completed) {
+      if (status === EnrollmentStatus.completed) {
         await tx.learningEvent.create({ data: { orgId, userId, verb: 'course_completed', objectType: 'course', objectId: course.id } });
       }
       return tx.enrollment.update({
@@ -609,7 +641,7 @@ export class AssignmentsService {
           progressPct,
           status,
           startedAt: enrollment.startedAt ?? now,
-          completedAt: status === EnrollmentStatus.completed ? (enrollment.completedAt ?? now) : null,
+          completedAt: status === EnrollmentStatus.completed ? now : null,
         },
       });
     });

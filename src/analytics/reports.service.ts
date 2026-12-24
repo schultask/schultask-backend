@@ -1,3 +1,4 @@
+import { MIN_GROUP_ANONYMOUS } from '../company/named-results.service';
 import { HttpStatus, Inject, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
@@ -52,7 +53,7 @@ export class ReportsService {
       });
     }
 
-    const table = await this.build(orgId, dto);
+    const table = await this.build(orgId, dto, allowRealNames);
     if (table.rows.length === 0) return { status: 'empty' as const };
 
     const { buffer, extension, contentType } = await this.render(table, dto.format);
@@ -89,9 +90,34 @@ export class ReportsService {
     return `report:${createHash('sha256').update(token).digest('hex')}`;
   }
 
-  private async build(orgId: string, dto: ExportReportDto): Promise<Table> {
+  private async build(orgId: string, dto: ExportReportDto, namedResults: boolean): Promise<Table> {
     const since = this.since(dto.period);
     const sinceDate = since === null ? null : new Date(since);
+
+    if (dto.type === 'acknowledgements') {
+      const rows = await this.prisma.acknowledgement.findMany({
+        where: {
+          orgId,
+          user: { deletedAt: null, ...(dto.teamId && { teamMemberships: { some: { teamId: dto.teamId } } }) },
+          ...(sinceDate && { confirmedAt: { gte: sinceDate } }),
+          ...(dto.courseId && { courseId: dto.courseId }),
+        },
+        include: { user: { select: { name: true, email: true } } },
+        orderBy: { confirmedAt: 'desc' },
+        take: MAX_ROWS,
+      });
+      return {
+        headers: ['Person', 'Email', 'Course', 'Course version', 'Confirmed statement', 'Confirmed at'],
+        rows: rows.map((a) => [
+          dto.pseudonymise ? this.pseudonym(orgId, a.userId) : a.user.name,
+          dto.pseudonymise ? '' : a.user.email,
+          a.courseTitle,
+          a.courseVersion,
+          a.statement,
+          a.confirmedAt.toISOString(),
+        ]),
+      };
+    }
 
     if (dto.type === 'certificate_register') {
       const certs = await this.prisma.certificate.findMany({
@@ -141,6 +167,8 @@ export class ReportsService {
       return {
         headers: ['Course', 'Status', 'Enrolled', 'Completed', 'Completion %', 'Average progress %'],
         rows: [...byCourse.values()]
+          // Filtered to a small team, a total is those people's results (FA3.2.5).
+          .filter((row) => namedResults || !dto.teamId || row.enrolled >= MIN_GROUP_ANONYMOUS)
           .sort((a, b) => b.enrolled - a.enrolled)
           .map((r) => [r.title, r.status, r.enrolled, r.completed, Math.round((r.completed / r.enrolled) * 100), Math.round(r.progress / r.enrolled)]),
       };
@@ -158,7 +186,10 @@ export class ReportsService {
           where: { assignment: { orgId, courseId: { in: [...new Set(enrollments.map((e) => e.courseId))] } }, userId: { in: [...new Set(enrollments.map((e) => e.userId))] } },
           select: { userId: true, assignment: { select: { courseId: true, dueDate: true } } },
         })
-      ).map((t) => [`${t.userId}:${t.assignment.courseId}`, t.assignment.dueDate]),
+      )
+        // A repeated course has several; the latest one is the current run's.
+        .sort((a, b) => (a.assignment.dueDate?.getTime() ?? 0) - (b.assignment.dueDate?.getTime() ?? 0))
+        .map((t) => [`${t.userId}:${t.assignment.courseId}`, t.assignment.dueDate]),
     );
     return {
       headers: ['Person', 'Email', 'Team', 'Course', 'Status', 'Progress %', 'Started', 'Completed', 'Due date'],

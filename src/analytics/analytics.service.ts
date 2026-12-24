@@ -1,3 +1,4 @@
+import { isFromEarlierRun } from '../assignments/runs';
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { AppAbility } from '../casl/casl-ability.factory';
@@ -38,7 +39,7 @@ export class AnalyticsService {
     const courseIds = [...new Set(overdueTargets.map((t) => t.assignment.course.id))];
     const enrollments = await this.prisma.enrollment.findMany({
       where: { userId: { in: userIds }, courseId: { in: courseIds } },
-      select: { userId: true, courseId: true, status: true, progressPct: true },
+      select: { userId: true, courseId: true, status: true, progressPct: true, cycleStartedAt: true },
     });
     const enrollmentByPair = new Map(enrollments.map((e) => [`${e.userId}:${e.courseId}`, e]));
 
@@ -55,11 +56,13 @@ export class AnalyticsService {
           daysOverdue: Math.floor((now.getTime() - t.assignment.dueDate!.getTime()) / MS_PER_DAY),
           progressPct: enrollment?.progressPct ?? 0,
           status: enrollment?.status ?? 'not_started',
+          earlierRun: isFromEarlierRun(t.assignment.dueDate, enrollment),
         };
       })
-      .filter((row) => row.status !== 'completed')
+      .filter((row) => row.status !== 'completed' && !row.earlierRun)
       .sort((a, b) => b.daysOverdue - a.daysOverdue)
-      .slice(0, limit);
+      .slice(0, limit)
+      .map(({ earlierRun: _, ...row }) => row);
   }
 
   // findCourseOrThrow enforces the cross-org 404 — a bare
