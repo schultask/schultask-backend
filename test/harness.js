@@ -5,6 +5,7 @@ const bcrypt = require('bcrypt');
 const { AppModule } = require('../dist/app.module');
 const { REDIS_CLIENT } = require('../dist/redis/redis.module');
 const { PrismaService } = require('../dist/prisma/prisma.service');
+const { REDIS_CLIENT } = require('../dist/redis/redis.module');
 
 const PASSWORD = 'Zq7!vLm2#pTx9wRb';
 let seq = 0;
@@ -15,6 +16,10 @@ async function startApp() {
   await app.listen(0, '127.0.0.1');
   const base = await app.getUrl();
   const db = app.get(PrismaService);
+  // Every test logs in from 127.0.0.1, so counters from earlier runs would hit the per-IP limits.
+  const redis = app.get(REDIS_CLIENT);
+  const counters = await redis.keys('rate:*');
+  if (counters.length) await redis.del(...counters);
 
   async function api(method, path, who, body) {
     const res = await fetch(base + path, {

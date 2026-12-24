@@ -92,17 +92,21 @@ export class MeService {
     if (dto.confirmEmail.trim().toLowerCase() !== user.email.toLowerCase()) {
       throw apiError(HttpStatus.BAD_REQUEST, 'confirm_email_mismatch', 'The email does not match your account.');
     }
-    const [courses, assignments, invites] = await Promise.all([
-      this.prisma.course.count({ where: { createdBy: userId } }),
-      this.prisma.assignment.count({ where: { createdBy: userId } }),
-      this.prisma.invite.count({ where: { invitedById: userId } }),
-    ]);
-    if (courses + assignments + invites > 0) {
+    if (await this.ownsContent(userId)) {
       throw apiError(HttpStatus.CONFLICT, 'owns_content', 'Hand over your courses and assignments to another admin first.');
     }
     await this.prisma.user.update({ where: { id: userId }, data: { deletedAt: new Date() } });
     await this.sessions.revokeAll(userId);
     await this.audit.log({ orgId: user.orgId, userId, action: 'user.deleted', objectType: 'user', objectId: userId });
+  }
+
+  private async ownsContent(userId: string) {
+    const [courses, assignments, invites] = await Promise.all([
+      this.prisma.course.count({ where: { createdBy: userId } }),
+      this.prisma.assignment.count({ where: { createdBy: userId } }),
+      this.prisma.invite.count({ where: { invitedById: userId } }),
+    ]);
+    return courses + assignments + invites > 0;
   }
 
   // One person at a time, so one that fails does not keep everyone else (in
@@ -132,14 +136,19 @@ export class MeService {
     await this.storage.deletePrefix(`exports/${id}/`);
     // Courses, assignments, invites and events do not cascade from the user.
     // The company keeps the first three, so they get a new owner.
-    const heir = await this.heirOf(orgId);
+    const heir = (await this.ownsContent(id)) ? await this.heirOf(orgId) : null;
+    const handOver = heir
+      ? [
+          // Raw, so that a change of owner does not move updatedAt.
+          this.prisma.$executeRaw`UPDATE courses SET created_by = ${heir} WHERE created_by = ${id}`,
+          this.prisma.assignment.updateMany({ where: { createdBy: id }, data: { createdBy: heir } }),
+          this.prisma.invite.updateMany({ where: { invitedById: id }, data: { invitedById: heir } }),
+        ]
+      : [];
     await this.prisma.$transaction([
-      // Raw, so that a change of owner does not move updatedAt.
-      this.prisma.$executeRaw`UPDATE courses SET created_by = ${heir} WHERE created_by = ${id}`,
-      this.prisma.assignment.updateMany({ where: { createdBy: id }, data: { createdBy: heir } }),
+      ...handOver,
       // The person's own invitation holds their name and address.
-      this.prisma.invite.deleteMany({ where: { email: email.toLowerCase() } }),
-      this.prisma.invite.updateMany({ where: { invitedById: id }, data: { invitedById: heir } }),
+      this.prisma.invite.deleteMany({ where: { orgId, email: email.toLowerCase() } }),
       this.prisma.learningEvent.deleteMany({ where: { userId: id } }),
       this.prisma.user.delete({ where: { id } }),
     ]);
