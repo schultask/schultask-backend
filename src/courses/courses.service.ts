@@ -56,13 +56,13 @@ export class CoursesService {
 
   async findAll(ability: AppAbility) {
     return this.prisma.course.findMany({
-      where: accessibleBy(ability, 'read').Course,
+      where: accessibleBy(ability, 'update').Course,
       orderBy: { createdAt: 'desc' },
     });
   }
 
   async findOne(ability: AppAbility, id: string) {
-    const course = await this.findCourseOrThrow(ability, id, 'read');
+    const course = await this.findCourseOrThrow(ability, id, 'update');
     const modules = await this.prisma.module.findMany({
       where: { courseId: course.id },
       orderBy: { sortOrder: 'asc' },
@@ -118,7 +118,7 @@ export class CoursesService {
   }
 
   async getThumbnailStream(ability: AppAbility, id: string) {
-    const course = await this.findCourseOrThrow(ability, id, 'read');
+    const course = await this.findCourseOrThrow(ability, id, 'update');
     if (!course.thumbnailKey) throw new NotFoundException('Course has no thumbnail');
     const [stream, contentType] = await Promise.all([
       this.storage.getObjectStream(course.thumbnailKey),
@@ -362,15 +362,8 @@ export class CoursesService {
     return updated;
   }
 
-  // Admin/manager builder-preview path only — gated on the same `read`
-  // ability as everything else in this service. The learner-facing path is
-  // deliberately separate (AssignmentsService.getBlockContentForEnrollment,
-  // resolved through enrollment ownership) so this module-scoped route,
-  // reachable with org-wide course:read, never becomes the way a learner
-  // reads a draft course's content — see the Phase 4/6 draft-visibility
-  // notes in PROGRESS.md for why that distinction matters here.
   async getBlockContentStream(ability: AppAbility, moduleId: string, lessonId: string, blockId: string) {
-    await this.findLessonOrThrow(ability, moduleId, lessonId, 'read');
+    await this.findLessonOrThrow(ability, moduleId, lessonId, 'update');
     const block = await this.prisma.lessonBlock.findFirst({ where: { id: blockId, lessonId } });
     if (!block) throw new NotFoundException('Block not found');
     if (!block.contentKey) throw new NotFoundException('Block has no uploaded content');

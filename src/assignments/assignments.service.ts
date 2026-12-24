@@ -443,13 +443,15 @@ export class AssignmentsService {
     // silently failing every quiz written before passingScorePct existed.
     const passMarkPct = content.passingScorePct ?? 0;
     const passed = scorePct >= passMarkPct;
+    let revealKey = false;
     const attemptNumber = await this.prisma.$transaction(async (tx) => {
       // One submission at a time per enrollment, so parallel requests cannot
       // each pass the attempt check and go over the cap (same lock as completeLesson).
       await tx.$queryRaw`SELECT 1 FROM "enrollments" WHERE "id" = ${enrollmentId} FOR UPDATE`;
       const { cycleStartedAt: since } = await tx.enrollment.findUniqueOrThrow({ where: { id: enrollmentId }, select: { cycleStartedAt: true } });
       const attemptsMade = await this.attemptsMade(tx, userId, blockId, since);
-      if (!quizAccess(attemptsMade, false, await this.attemptLimit(tx, enrollmentId, blockId, content, since)).canSubmit) {
+      const limit = await this.attemptLimit(tx, enrollmentId, blockId, content, since);
+      if (!quizAccess(attemptsMade, false, limit).canSubmit) {
         throw apiError(HttpStatus.CONFLICT, 'attempts_exhausted', 'You used all your attempts for this quiz. Ask your manager for help.');
       }
       const attemptNumber = attemptsMade + 1;
@@ -467,6 +469,8 @@ export class AssignmentsService {
       });
       // A pass is what lets the lesson be completed (see completeLesson).
       if (passed) await tx.blockCompletion.createMany({ data: [{ enrollmentId, blockId }], skipDuplicates: true });
+      // The same rule as quiz-answer: a failed try on a limited quiz shows no key while attempts remain.
+      revealKey = quizAccess(attemptNumber, passed, limit).canSeeAnswers;
       return attemptNumber;
     });
 
@@ -483,8 +487,8 @@ export class AssignmentsService {
           questionId: q.id,
           prompt: q.prompt,
           yourAnswerText: givenAnswerText(q, dto.answers[q.id]),
-          correctAnswerText: correctAnswerText(q),
-          explanation: q.explanation ?? '',
+          correctAnswerText: revealKey ? correctAnswerText(q) : [],
+          explanation: revealKey ? (q.explanation ?? '') : '',
         });
       }
     }
@@ -572,18 +576,19 @@ export class AssignmentsService {
       if (!activity.completed.has(lessonId)) {
         const doneBlocks = await tx.blockCompletion.findMany({ where: { enrollmentId }, select: { blockId: true } });
         const blocker = completionBlocker(course, lessonId, activity.completed, new Set(doneBlocks.map((b) => b.blockId)));
+        const opening = await tx.lessonOpening.findUnique({ where: { enrollmentId_lessonId: { enrollmentId, lessonId } } });
         if (blocker?.code === 'lesson_locked') {
           throw apiError(HttpStatus.CONFLICT, 'lesson_locked', 'Finish the earlier modules first.');
         }
         if (blocker) {
           throw apiError(HttpStatus.CONFLICT, 'blocks_incomplete', 'Pass the quiz or confirm the acknowledgement in this lesson first.', { blockIds: blocker.blockIds });
         }
-        // FA2.1.7 minimum time: measured from the server's record of when the learner opened the lesson.
+        // FA2.1.7: a lesson counts only once it was viewed. The minimum time runs from that first open.
+        if (!opening) throw apiError(HttpStatus.CONFLICT, 'lesson_not_opened', 'Open the lesson before you finish it.');
         const lessonBlocks = course.modules.flatMap((m) => m.lessons).find((l) => l.id === lessonId)!.blocks;
         const minSeconds = lessonMinSeconds(lessonBlocks);
         if (minSeconds > 0) {
-          const opening = await tx.lessonOpening.findUnique({ where: { enrollmentId_lessonId: { enrollmentId, lessonId } } });
-          const remainingSeconds = minimumTimeLeft(minSeconds, opening?.openedAt ?? null, new Date());
+          const remainingSeconds = minimumTimeLeft(minSeconds, opening.openedAt, new Date());
           if (remainingSeconds > 0) {
             throw apiError(HttpStatus.CONFLICT, 'minimum_time', `Take a little more time with this lesson. You can finish it in ${remainingSeconds} seconds.`, { retryAfterSeconds: remainingSeconds });
           }

@@ -221,7 +221,7 @@ export class CertificatesService {
       streakDays(this.prisma, userId),
       this.prisma.learningEvent.findMany({
         where: { userId, verb: 'lesson_completed', objectType: 'lesson', objectId: { in: lessonIds }, createdAt: { gte: enrollment.cycleStartedAt } },
-        select: { objectId: true, result: true },
+        select: { objectId: true, createdAt: true },
         orderBy: { createdAt: 'asc' },
       }),
       this.prisma.learningEvent.findMany({
@@ -230,13 +230,15 @@ export class CertificatesService {
       }),
     ]);
 
-    // Time spent: the player reports durationSeconds per lesson; fall back to
-    // the authored estimate for a lesson that did not (first report wins).
+    // Time spent is measured from the first open to the completion, and never counts for more than
+    // the authored estimate, so a tab left open overnight does not inflate the proof.
+    const openings = await this.prisma.lessonOpening.findMany({ where: { enrollmentId } });
     const seconds = new Map<string, number>();
     for (const e of completionEvents) {
       if (seconds.has(e.objectId)) continue;
-      const reported = (e.result as { durationSeconds?: unknown } | null)?.durationSeconds;
-      seconds.set(e.objectId, typeof reported === 'number' ? reported : (lessons.find((l) => l.id === e.objectId)?.durationMinutes ?? 0) * 60);
+      const openedAt = openings.find((o) => o.lessonId === e.objectId)?.openedAt;
+      const estimate = (lessons.find((l) => l.id === e.objectId)?.durationMinutes ?? 0) * 60;
+      seconds.set(e.objectId, openedAt ? Math.min(Math.max(0, (e.createdAt.getTime() - openedAt.getTime()) / 1000), estimate) : 0);
     }
     const timeSpentMinutes = Math.round([...seconds.values()].reduce((a, b) => a + b, 0) / 60);
 

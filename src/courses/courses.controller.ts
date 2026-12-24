@@ -30,6 +30,8 @@ const MAX_THUMBNAIL_BYTES = 5 * 1024 * 1024;
 
 type AbilityRequest = { ability: AppAbility };
 
+// The authoring view of courses, answer keys and drafts included, so every read needs `update`.
+// Learners read through their own enrollment (EnrollmentsController).
 @Controller('courses')
 @UseGuards(JwtAuthGuard, AbilityGuard)
 export class CoursesController {
@@ -45,7 +47,7 @@ export class CoursesController {
   }
 
   @Get()
-  @CheckAbility('read', 'Course')
+  @CheckAbility('update', 'Course')
   findAll(@Req() req: AbilityRequest) {
     return this.courses.findAll(req.ability);
   }
@@ -58,7 +60,7 @@ export class CoursesController {
   }
 
   @Get(':id')
-  @CheckAbility('read', 'Course')
+  @CheckAbility('update', 'Course')
   findOne(@Req() req: AbilityRequest, @Param('id') id: string) {
     return this.courses.findOne(req.ability, id);
   }
@@ -115,7 +117,7 @@ export class CoursesController {
   // stays internal-only (section 3), consistent with "the backend is the
   // only thing allowed to talk to the data layer."
   @Get(':id/thumbnail')
-  @CheckAbility('read', 'Course')
+  @CheckAbility('update', 'Course')
   async getThumbnail(@Req() req: AbilityRequest, @Param('id') id: string, @Res() res: Response) {
     const { stream, contentType } = await this.courses.getThumbnailStream(req.ability, id);
     res.type(contentType);
