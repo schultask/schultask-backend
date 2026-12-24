@@ -48,31 +48,38 @@ export class CourseRepeatService {
     });
     const mandatory = new Set(assigned.map((a) => `${a.userId}:${a.assignment.courseId}`));
 
-    const restarted: typeof due = [];
-    for (const e of due.filter((x) => mandatory.has(`${x.userId}:${x.courseId}`))) {
-      if (await this.prisma.$transaction((tx) => startNewRun(tx, e, now))) restarted.push(e);
-    }
-
     // The repeat is a real assignment, so it has a due date and shows up in lists, reminders and overdue
-    // counts like any other.
+    // counts like any other. Restarting and assigning share one transaction, so a run never restarts
+    // without its due date.
     const dueDate = new Date(new Date(now.getTime() + REPEAT_DUE_DAYS * DAY_MS).toISOString().slice(0, 10));
-    for (const courseId of new Set(restarted.map((e) => e.courseId))) {
-      const runs = restarted.filter((e) => e.courseId === courseId);
-      const { course, user } = runs[0];
-      const previous = await this.prisma.assignment.findFirstOrThrow({ where: { courseId, orgId: user.orgId }, orderBy: { createdAt: 'desc' } });
-      await this.prisma.assignment.create({
-        data: {
-          orgId: user.orgId,
-          courseId,
-          createdBy: previous.createdBy,
-          dueDate,
-          targetLabel: 'Repeat',
-          remindDaysBefore: REPEAT_REMIND_DAYS,
-          targets: { createMany: { data: runs.map((e) => ({ userId: e.userId })) } },
-        },
+    const toRestart = due.filter((x) => mandatory.has(`${x.userId}:${x.courseId}`));
+    let count = 0;
+    for (const courseId of new Set(toRestart.map((e) => e.courseId))) {
+      const { course, user } = toRestart.find((e) => e.courseId === courseId)!;
+      const restarted = await this.prisma.$transaction(async (tx) => {
+        const runs: typeof toRestart = [];
+        for (const e of toRestart.filter((x) => x.courseId === courseId)) {
+          if (await startNewRun(tx, e, now)) runs.push(e);
+        }
+        if (runs.length === 0) return runs;
+        const previous = await tx.assignment.findFirstOrThrow({ where: { courseId, orgId: user.orgId }, orderBy: { createdAt: 'desc' } });
+        await tx.assignment.create({
+          data: {
+            orgId: user.orgId,
+            courseId,
+            createdBy: previous.createdBy,
+            dueDate,
+            targetLabel: 'Repeat',
+            remindDaysBefore: REPEAT_REMIND_DAYS,
+            targets: { createMany: { data: runs.map((e) => ({ userId: e.userId })) } },
+          },
+        });
+        return runs;
       });
-      await this.notifications.notifyAssigned(user.orgId, course, dueDate, runs.map((e) => ({ id: e.id, userId: e.userId })));
+      if (restarted.length === 0) continue;
+      count += restarted.length;
+      await this.notifications.notifyAssigned(user.orgId, course, dueDate, restarted.map((e) => ({ id: e.id, userId: e.userId })));
     }
-    return restarted.length;
+    return count;
   }
 }

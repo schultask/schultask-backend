@@ -220,7 +220,7 @@ export class AiController {
   // is only for drafts.
   private async assertStillDraft(ability: AppAbility, courseId: string) {
     const course = await this.courses.findCourseOrThrow(ability, courseId, 'update');
-    if (course.status !== 'draft') throw apiError(409, 'course_published', 'A published course cannot be written again by AI. Unpublish it first.');
+    if (course.status !== 'draft') throw apiError(409, 'course_published', 'A published course cannot be written again by AI. Edit it, or make a new course.');
   }
 
   // Writes a lesson again and replaces its blocks. The page asks the author first, because edits to the old blocks are lost.

@@ -24,8 +24,8 @@ export class AnalyticsController {
 
   @Get('org-overview')
   @CheckAbility('view_org', 'Analytics')
-  orgOverview(@CurrentUser() user: CurrentUserPayload, @Query() query: OverviewQueryDto) {
-    return this.overview.overview(user.orgId, query);
+  async orgOverview(@CurrentUser() user: CurrentUserPayload, @Query() query: OverviewQueryDto) {
+    return this.overview.overview(user.orgId, query, await this.named.canSee(user.id, user.orgId));
   }
 
   // Self-scoped by ownership, same as AssignmentsController's /assignments/me
@@ -38,8 +38,8 @@ export class AnalyticsController {
 
   @Get('course/:id')
   @CheckAbility('view_org', 'Analytics')
-  courseStats(@Req() req: AbilityRequest, @Param('id') id: string) {
-    return this.analytics.courseStats(req.ability, id);
+  async courseStats(@Req() req: AbilityRequest, @CurrentUser() user: CurrentUserPayload, @Param('id') id: string) {
+    return this.analytics.courseStats(req.ability, id, await this.named.canSee(user.id, user.orgId));
   }
 
   @Get('course/:id/questions')

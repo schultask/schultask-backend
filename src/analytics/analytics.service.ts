@@ -1,3 +1,4 @@
+import { MIN_GROUP_ANONYMOUS } from '../company/named-results.service';
 import { isFromEarlierRun } from '../assignments/runs';
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
@@ -8,7 +9,7 @@ import { CoursesService } from '../courses/courses.service';
 
 // Below this many answers a question's result could point at one person, so
 // it is hidden from people who may not see named results (FA3.2.5).
-const MIN_ANSWERS_ANONYMOUS = 5;
+const MIN_ANSWERS_ANONYMOUS = MIN_GROUP_ANONYMOUS;
 
 @Injectable()
 export class AnalyticsService {
@@ -70,13 +71,13 @@ export class AnalyticsService {
   // return another org's numbers to a caller who only has the *type*-level
   // `analytics:view_org` permission, since Analytics itself has no
   // accessibleBy() scoping.
-  async courseStats(ability: AppAbility, courseId: string) {
+  async courseStats(ability: AppAbility, courseId: string, namedResults: boolean) {
     await this.courses.findCourseOrThrow(ability, courseId, 'read');
     const rows = await this.prisma.courseCompletionStats.findMany({
       where: { courseId },
       orderBy: { date: 'asc' },
     });
-    return rows.map((row) => ({
+    return rows.filter((row) => namedResults || row.enrolledCount >= MIN_GROUP_ANONYMOUS).map((row) => ({
       date: row.date.toISOString().slice(0, 10),
       enrolledCount: row.enrolledCount,
       completedCount: row.completedCount,

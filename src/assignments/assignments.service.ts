@@ -421,7 +421,7 @@ export class AssignmentsService {
       this.attemptsMade(this.prisma, userId, blockId, since),
       this.prisma.blockCompletion.count({ where: { enrollmentId, blockId } }),
     ]);
-    if (!quizAccess(attemptsMade, passed > 0, await this.attemptLimit(this.prisma, enrollmentId, blockId, content, since)).canSeeAnswers) {
+    if (!quizAccess(attemptsMade, passed > 0, await this.attemptLimit(this.prisma, enrollmentId, blockId, content, since), content.passingScorePct ?? 0).canSeeAnswers) {
       throw apiError(HttpStatus.CONFLICT, 'quiz_not_finished', 'The answers show after you pass the quiz or use all your attempts.');
     }
     return answerFeedback(question, dto.answer);
@@ -472,7 +472,7 @@ export class AssignmentsService {
       const { cycleStartedAt: since } = await tx.enrollment.findUniqueOrThrow({ where: { id: enrollmentId }, select: { cycleStartedAt: true } });
       const attemptsMade = await this.attemptsMade(tx, userId, blockId, since);
       const limit = await this.attemptLimit(tx, enrollmentId, blockId, content, since);
-      if (!quizAccess(attemptsMade, false, limit).canSubmit) {
+      if (!quizAccess(attemptsMade, false, limit, passMarkPct).canSubmit) {
         throw apiError(HttpStatus.CONFLICT, 'attempts_exhausted', 'You used all your attempts for this quiz. Ask your manager for help.');
       }
       const attemptNumber = attemptsMade + 1;
@@ -490,8 +490,8 @@ export class AssignmentsService {
       });
       // A pass is what lets the lesson be completed (see completeLesson).
       if (passed) await tx.blockCompletion.createMany({ data: [{ enrollmentId, blockId }], skipDuplicates: true });
-      // The same rule as quiz-answer: a failed try on a limited quiz shows no key while attempts remain.
-      revealKey = quizAccess(attemptNumber, passed, limit).canSeeAnswers;
+      // The same rule as quiz-answer: a failed try shows no key while the learner can still use it.
+      revealKey = quizAccess(attemptNumber, passed, limit, passMarkPct).canSeeAnswers;
       return attemptNumber;
     });
 

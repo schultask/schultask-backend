@@ -94,6 +94,15 @@ export class ReportsService {
     const since = this.since(dto.period);
     const sinceDate = since === null ? null : new Date(since);
 
+    // Without named results, a pseudonym in a course a few people take still points at a person, so
+    // those courses are left out (FA3.2.5).
+    let visible: Set<string> | null = null;
+    if (!namedResults) {
+      const sizes = await this.prisma.enrollment.groupBy({ by: ['courseId'], where: { course: { orgId } }, _count: { _all: true } });
+      visible = new Set(sizes.filter((s) => s._count._all >= MIN_GROUP_ANONYMOUS).map((s) => s.courseId));
+    }
+    const listed = <T extends { courseId: string }>(list: T[]) => (visible ? list.filter((row) => visible.has(row.courseId)) : list);
+
     if (dto.type === 'acknowledgements') {
       const rows = await this.prisma.acknowledgement.findMany({
         where: {
@@ -108,7 +117,7 @@ export class ReportsService {
       });
       return {
         headers: ['Person', 'Email', 'Course', 'Course version', 'Confirmed statement', 'Confirmed at'],
-        rows: rows.map((a) => [
+        rows: listed(rows).map((a) => [
           dto.pseudonymise ? this.pseudonym(orgId, a.userId) : a.user.name,
           dto.pseudonymise ? '' : a.user.email,
           a.courseTitle,
@@ -132,8 +141,9 @@ export class ReportsService {
       });
       return {
         headers: ['Certificate', 'Holder', 'Course', 'Completed', 'Valid until', 'Status', 'Quiz score %'],
-        rows: certs.map((c) => [
-          c.id,
+        rows: listed(certs).map((c) => [
+          // The number opens the public check page, which shows the name.
+          dto.pseudonymise ? '' : c.id,
           c.userId ? (dto.pseudonymise ? this.pseudonym(orgId, c.userId) : c.holderName) : 'Name removed',
           c.courseTitle,
           isoDay(c.completedAt),
@@ -167,8 +177,8 @@ export class ReportsService {
       return {
         headers: ['Course', 'Status', 'Enrolled', 'Completed', 'Completion %', 'Average progress %'],
         rows: [...byCourse.values()]
-          // Filtered to a small team, a total is those people's results (FA3.2.5).
-          .filter((row) => namedResults || !dto.teamId || row.enrolled >= MIN_GROUP_ANONYMOUS)
+          // A total over a few people is those people's results (FA3.2.5).
+          .filter((row) => namedResults || row.enrolled >= MIN_GROUP_ANONYMOUS)
           .sort((a, b) => b.enrolled - a.enrolled)
           .map((r) => [r.title, r.status, r.enrolled, r.completed, Math.round((r.completed / r.enrolled) * 100), Math.round(r.progress / r.enrolled)]),
       };
@@ -193,7 +203,7 @@ export class ReportsService {
     );
     return {
       headers: ['Person', 'Email', 'Team', 'Course', 'Status', 'Progress %', 'Started', 'Completed', 'Due date'],
-      rows: enrollments.map((e) => [
+      rows: listed(enrollments).map((e) => [
         dto.pseudonymise ? this.pseudonym(orgId, e.userId) : e.user.name,
         dto.pseudonymise ? '' : e.user.email,
         e.user.teamMemberships.map((m) => m.team.name).sort().join(', '),

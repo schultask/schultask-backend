@@ -78,25 +78,25 @@ describe('enrollmentProgress', () => {
 // The attempt limit and the answer key (FA2.2.13, FA2.2.17).
 describe('quizAccess', () => {
   it('never stops submissions when the quiz has no limit', () => {
-    expect(quizAccess(0, false, 0).canSubmit).toBe(true);
-    expect(quizAccess(500, false, 0).canSubmit).toBe(true);
+    expect(quizAccess(0, false, 0, 0).canSubmit).toBe(true);
+    expect(quizAccess(500, false, 0, 0).canSubmit).toBe(true);
   });
 
   it('shows the answers on an unlimited quiz, which is practice', () => {
-    expect(quizAccess(0, false, 0).canSeeAnswers).toBe(true);
+    expect(quizAccess(0, false, 0, 0).canSeeAnswers).toBe(true);
   });
 
   it('lets a learner submit until the limit, and hides the answers meanwhile', () => {
-    expect(quizAccess(2, false, 3)).toEqual({ canSubmit: true, canSeeAnswers: false });
+    expect(quizAccess(2, false, 3, 0)).toEqual({ canSubmit: true, canSeeAnswers: false });
   });
 
   it('stops submissions at the limit and then shows the answers', () => {
-    expect(quizAccess(3, false, 3)).toEqual({ canSubmit: false, canSeeAnswers: true });
+    expect(quizAccess(3, false, 3, 0)).toEqual({ canSubmit: false, canSeeAnswers: true });
   });
 
   it('shows the answers once the quiz is passed, limit or not', () => {
-    expect(quizAccess(1, true, 0).canSeeAnswers).toBe(true);
-    expect(quizAccess(1, true, 3).canSeeAnswers).toBe(true);
+    expect(quizAccess(1, true, 0, 0).canSeeAnswers).toBe(true);
+    expect(quizAccess(1, true, 3, 0).canSeeAnswers).toBe(true);
   });
 });
 
@@ -123,8 +123,8 @@ describe('quizAttemptLimit', () => {
   });
 
   it('opens submitting again once a grant raises the limit', () => {
-    expect(quizAccess(3, false, quizAttemptLimit(q(3), 0)).canSubmit).toBe(false);
-    expect(quizAccess(3, false, quizAttemptLimit(q(3), 2)).canSubmit).toBe(true);
+    expect(quizAccess(3, false, quizAttemptLimit(q(3), 0), 0).canSubmit).toBe(false);
+    expect(quizAccess(3, false, quizAttemptLimit(q(3), 2), 0).canSubmit).toBe(true);
   });
 });
 

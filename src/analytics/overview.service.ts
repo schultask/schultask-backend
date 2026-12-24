@@ -1,3 +1,4 @@
+import { MIN_GROUP_ANONYMOUS } from '../company/named-results.service';
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -43,7 +44,7 @@ export class OverviewService {
     return Number(rows[0]?.count ?? 0);
   }
 
-  async overview(orgId: string, query: OverviewQueryDto) {
+  async overview(orgId: string, query: OverviewQueryDto, namedResults: boolean) {
     const days = query.days ?? 30;
     const to = startOfToday();
     const from = new Date(to.getTime() - (days - 1) * DAY_MS);
@@ -54,7 +55,7 @@ export class OverviewService {
       course: { orgId, ...(query.courseId && { id: query.courseId }) },
       user: { deletedAt: null, deactivatedAt: null, ...(query.teamId && { teamMemberships: { some: { teamId: query.teamId } } }) },
     };
-    const [enrollments, courses, teams, dau, active, previousActive, eventCount] = await Promise.all([
+    const [found, courses, teams, dau, active, previousActive, eventCount] = await Promise.all([
       this.prisma.enrollment.findMany({
         where: enrollmentWhere,
         select: { courseId: true, status: true, progressPct: true, user: { select: { teamMemberships: { select: { teamId: true } } } } },
@@ -73,6 +74,11 @@ export class OverviewService {
       this.activeInRange(orgId, previousFrom, previousTo, query.teamId),
       this.prisma.learningEvent.count({ where: { orgId }, take: 1 }),
     ]);
+
+    // Without named results, a filter that leaves only a few people shows nothing about them, and neither
+    // does a course or team row that small (FA3.2.5).
+    const enough = (size: number) => namedResults || size >= MIN_GROUP_ANONYMOUS;
+    const enrollments = (query.courseId || query.teamId) && !enough(found.length) ? [] : found;
 
     const summarise = (rows: typeof enrollments) => ({
       enrolled: rows.length,
@@ -93,9 +99,10 @@ export class OverviewService {
           status: c.status,
         };
       })
+      .filter((row) => enough(row.enrolledCount))
       .sort((a, b) => b.enrolledCount - a.enrolledCount || a.title.localeCompare(b.title));
 
-    const teamRows = teams.map((t) => {
+    const teamRows = teams.filter((t) => enough(t._count.memberships)).map((t) => {
       const mine = summarise(enrollments.filter((e) => e.user.teamMemberships.some((m) => m.teamId === t.id)));
       return { teamId: t.id, name: t.name, learnerCount: t._count.memberships, completionRate: Math.round(mine.completed && mine.enrolled ? (mine.completed / mine.enrolled) * 100 : 0) };
     });
@@ -107,7 +114,7 @@ export class OverviewService {
       dau,
       courseCompletion,
       period: { from: isoDay(from), to: isoDay(to), days },
-      previous: await this.previous(orgId, from, query, { previousActive, now: all, inProgress: courseCompletion.filter((c) => c.enrolledCount > c.completedCount).length }),
+      previous: await this.previous(orgId, from, query, namedResults, { previousActive, now: all, inProgress: courseCompletion.filter((c) => c.enrolledCount > c.completedCount).length }),
       avgProgressPct: Math.round(all.avgProgress),
       funnel: {
         assigned: all.enrolled,
@@ -127,6 +134,7 @@ export class OverviewService {
     orgId: string,
     from: Date,
     query: OverviewQueryDto,
+    namedResults: boolean,
     current: { previousActive: number; now: { enrolled: number; completed: number; avgProgress: number }; inProgress: number },
   ) {
     const fallback = {
@@ -135,7 +143,8 @@ export class OverviewService {
       coursesInProgress: current.inProgress,
       avgProgressPct: Math.round(current.now.avgProgress),
     };
-    if (query.teamId) return fallback;
+    // The snapshots are not filtered by group size.
+    if (query.teamId || (query.courseId && !namedResults)) return fallback;
 
     const rows = await this.prisma.courseCompletionStats.findMany({
       where: { course: { orgId, ...(query.courseId && { id: query.courseId }) }, date: { lte: from } },
