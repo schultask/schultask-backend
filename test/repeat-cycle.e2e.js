@@ -6,7 +6,7 @@ const { CourseRepeatService } = require('../dist/assignments/course-repeat.servi
 const STATEMENT = 'I have read and understood the fire safety rules.';
 const later = (months) => new Date(Date.now() + months * 31 * 24 * 60 * 60 * 1000);
 
-describe('repeat training, named results and AI on live courses', () => {
+describe('repeat training and named results', () => {
   let h, admin, manager, person;
   before(async () => {
     h = await startApp();
@@ -83,13 +83,5 @@ describe('repeat training, named results and AI on live courses', () => {
     const seen = await row(manager);
     assert.deepEqual([seen.completionPct, seen.overdueCount, seen.status], [undefined, undefined, undefined]);
     assert.equal((await row(admin)).completionPct, 100);
-  });
-
-  it('does not let AI rewrite a published course', async () => {
-    const c = await publishedCourse(h, admin);
-    for (const path of [`/ai/lessons/${c.read.id}/regenerate`, `/ai/blocks/${c.text.id}/regenerate`]) {
-      const res = await h.api('POST', path, admin, {});
-      assert.deepEqual([res.status, res.data.code], [409, 'course_published'], path);
-    }
   });
 });

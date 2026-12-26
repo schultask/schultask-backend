@@ -2,7 +2,8 @@ const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { assign, publishedCourse, startApp } = require('./harness');
 
-const HOLDERS = ['Ayşe Yıldırım', 'Łukasz Wiśniewski'];
+// Turkish and Polish letters in one name.
+const HOLDER = 'Ayşe Łukaszewska-Yıldırım';
 const COMPANY = 'Żółć & Yıldız GmbH';
 
 describe('PDFs keep non-German names and speak the company language', () => {
@@ -51,21 +52,14 @@ describe('PDFs keep non-German names and speak the company language', () => {
     for (const part of parts) assert.ok(text.includes(part), `"${part}" not in: ${text}`);
   };
 
-  it('writes the names as they are', async () => {
+  it('writes an English certificate with the names as they are', async () => {
     await setLanguage('en');
-    for (const name of HOLDERS) {
-      assertHas(await certificate(name), [name, COMPANY.toLocaleUpperCase('en'), 'Ochrona przed pożarem', 'Gülşen Çelik']);
-    }
-  });
-
-  it('writes an English certificate for an English company', async () => {
-    await setLanguage('en');
-    assertHas(await certificate(HOLDERS[0]), ['Certificate of completion', 'Completed 2026-12-24', 'Valid until 2027-12-24']);
+    assertHas(await certificate(HOLDER), [HOLDER, 'ŻÓŁĆ & YILDIZ GMBH', 'Ochrona przed pożarem', 'Gülşen Çelik', 'Certificate of completion', 'Completed 2026-12-24', 'Valid until 2027-12-24']);
   });
 
   it('writes a German certificate for a German company', async () => {
     await setLanguage('de');
-    const text = await certificate(HOLDERS[0]);
+    const text = await certificate(HOLDER);
     assertHas(text, ['Teilnahmebescheinigung', 'Abgeschlossen am 24.12.2026', 'Abschlussquiz 100 %', 'Gültig bis 24.12.2027', 'Prüfen unter']);
     assert.ok(!/Certificate|certifies|Completed|Valid until/.test(text), text);
   });
@@ -73,7 +67,7 @@ describe('PDFs keep non-German names and speak the company language', () => {
   it('keeps a course title of two lines clear of the line below it', async () => {
     await setLanguage('de');
     const title = 'Datenschutz-Grundverordnung: personenbezogene Daten im Arbeitsalltag sicher verarbeiten und schützen';
-    const pdf = await pdfDocument(await createCertificate(HOLDERS[0], title), learner);
+    const pdf = await pdfDocument(await createCertificate(HOLDER, title), learner);
     const { items } = await (await pdf.getPage(1)).getTextContent();
     // PDF y runs upwards from the bottom of the page.
     const titleLines = items.filter((i) => i.str.trim() && title.includes(i.str.trim()));
