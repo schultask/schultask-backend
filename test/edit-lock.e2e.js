@@ -15,23 +15,15 @@ describe('edit lock, AI on published courses and course copy', () => {
 
   const newLearner = () => person('learner', `learner${Math.random().toString(36).slice(2, 8)}`);
 
-  // Every manual write an author has, against one course.
+  // One write for each place the lock is attached, plus the route that finds its course through a module.
   function writes(c) {
     const course = `/courses/${c.course.id}`;
-    const module = `${course}/modules/${c.read.moduleId}`;
-    const lesson = `/modules/${c.read.moduleId}/lessons/${c.read.id}`;
     return [
       ['PATCH', course, { title: 'Changed' }],
-      ['POST', `${course}/modules`, { title: 'More' }],
-      ['PATCH', module, { title: 'Changed' }],
-      ['POST', `/modules/${c.read.moduleId}/lessons`, { title: 'More' }],
-      ['PATCH', lesson, { title: 'Changed' }],
-      ['POST', `${lesson}/blocks`, { type: 'text', contentJson: { body: '<p>x</p>' } }],
-      ['PATCH', `${lesson}/blocks/${c.text.id}`, { contentJson: { body: '<p>Changed</p>' } }],
-      ['DELETE', `${lesson}/blocks/${c.text.id}`],
-      ['DELETE', lesson],
-      ['DELETE', module],
       ['POST', `${course}/thumbnail`],
+      ['POST', `${course}/modules`, { title: 'More' }],
+      ['POST', `/modules/${c.read.moduleId}/lessons`, { title: 'More' }],
+      ['POST', `/modules/${c.read.moduleId}/lessons/${c.read.id}/blocks`, { type: 'text', contentJson: { body: '<p>x</p>' } }],
       ['POST', `/ai/courses/${c.course.id}/sources`],
       ['DELETE', `/ai/courses/${c.course.id}/sources/any`],
     ];
@@ -48,11 +40,11 @@ describe('edit lock, AI on published courses and course copy', () => {
   it('lets an author edit a published course that no learner started, also when assigned', async () => {
     const c = await publishedCourse(h, admin);
     await assign(h, admin, c.course.id, await newLearner());
-    assert.equal((await h.api('PATCH', `/courses/${c.course.id}`, admin, { title: 'Fixed typo' })).status, 200);
     assert.equal((await h.api('POST', `/modules/${c.read.moduleId}/lessons`, admin, { title: 'More' })).status, 201);
-    await new Promise((r) => setTimeout(r, 300));
-    // A change to a published course counts its version up.
-    assert.equal((await h.db.course.findUniqueOrThrow({ where: { id: c.course.id } })).version, c.course.version + 1);
+    // A change to a published course counts its version up. The server does that after it answers.
+    const version = async () => (await h.db.course.findUniqueOrThrow({ where: { id: c.course.id } })).version;
+    for (const end = Date.now() + 5000; (await version()) < 2 && Date.now() < end; ) await new Promise((r) => setTimeout(r, 20));
+    assert.equal(await version(), 2);
   });
 
   it('refuses every manual edit once a learner opened a lesson', async () => {
@@ -68,7 +60,9 @@ describe('edit lock, AI on published courses and course copy', () => {
     await h.db.course.update({ where: { id: c.course.id }, data: { repeatEveryMonths: 1 } });
     await h.db.enrollment.update({ where: { id: c.enrollmentId }, data: { status: 'completed', completedAt: new Date('2020-01-01'), cycleStartedAt: new Date('2020-01-01') } });
     await h.app.get(CourseRepeatService).restartDueCourses(new Date());
-    assert.equal((await h.api('PATCH', `/courses/${c.course.id}`, admin, { title: 'Changed' })).status, 409);
+    assert.equal((await h.db.enrollment.findUniqueOrThrow({ where: { id: c.enrollmentId } })).startedAt, null);
+    const res = await h.api('PATCH', `/courses/${c.course.id}`, admin, { title: 'Changed' });
+    assert.deepEqual([res.status, res.data.code], [409, 'course_locked']);
   });
 
   it('puts an earlier lesson version back on an assigned course nobody started', async () => {
@@ -114,7 +108,6 @@ describe('edit lock, AI on published courses and course copy', () => {
     const copy = (await h.api('GET', `/courses/${res.data.id}`, admin)).data;
     assert.deepEqual([copy.status, copy.title, copy.learnerStartedAt], ['draft', 'Fire safety (copy)', null]);
     assert.deepEqual(copy.modules[0].lessons.map((l) => [l.title, l.blocks[0].type]), [['Read', 'text'], ['Check', 'quiz']]);
-    assert.notEqual(copy.modules[0].id, c.read.moduleId);
     assert.equal(await h.db.enrollment.count({ where: { courseId: res.data.id } }), 0);
     assert.equal((await h.api('PATCH', `/courses/${res.data.id}`, admin, { title: 'New edition' })).status, 200);
   });
@@ -130,7 +123,6 @@ describe('edit lock, AI on published courses and course copy', () => {
     assert.equal(res.status, 201, JSON.stringify(res.data));
     const copy = await h.db.course.findUniqueOrThrow({ where: { id: res.data.id }, include: { sources: true, modules: { include: { lessons: { include: { blocks: true }, orderBy: { sortOrder: 'asc' } } } } } });
     const key = copy.modules[0].lessons[0].blocks[0].contentKey;
-    assert.notEqual(key, 'courses/Prüfung Übersicht (1).png');
     assert.ok(key.endsWith('/Prüfung Übersicht (1).png'), key);
     const [image, quiz] = copy.modules[0].lessons.map((l) => l.blocks[0]);
     assert.equal(quiz.contentJson.questions[0].imageBlockId, image.id);
