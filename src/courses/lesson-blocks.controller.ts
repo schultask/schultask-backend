@@ -1,3 +1,4 @@
+import { CourseLockGuard } from './course-lock';
 import { PublishedCourseAuditInterceptor } from '../audit/published-course-audit.interceptor';
 import {
   BadRequestException,
@@ -38,7 +39,7 @@ const MAX_BLOCK_MEDIA_BYTES = 25 * 1024 * 1024;
 import { AnswerQuestionDto } from '../assignments/dto/answer-question.dto';
 
 @Controller('modules/:moduleId/lessons/:lessonId/blocks')
-@UseGuards(JwtAuthGuard, AbilityGuard)
+@UseGuards(JwtAuthGuard, AbilityGuard, CourseLockGuard)
 @UseInterceptors(PublishedCourseAuditInterceptor)
 export class LessonBlocksController {
   constructor(private readonly courses: CoursesService) {}

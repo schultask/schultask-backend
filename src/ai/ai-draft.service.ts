@@ -106,7 +106,7 @@ export class AiDraftService {
     if (!org.aiDraftingEnabled) throw new ForbiddenException('AI drafting is switched off for this company');
     const course = await this.prisma.course.findFirst({ where: { id: courseId, orgId: user.orgId }, select: { id: true, title: true, description: true, status: true, aiJobId: true, languages: true, _count: { select: { modules: true } } } });
     if (!course) throw apiError(404, 'course_not_found', 'Course not found');
-    if (course.status !== 'draft') throw apiError(409, 'course_published', 'A published course cannot be written again. Unpublish it first.');
+    if (course.status !== 'draft') throw apiError(409, 'course_published', 'The AI author works on draft courses only.');
     if (course.aiJobId) throw apiError(409, 'draft_running', 'The AI is already writing this course.');
     const enrolled = await this.prisma.enrollment.count({ where: { courseId } });
     if (enrolled > 0) throw apiError(409, 'course_has_learners', 'People already started this course. Duplicate it and write the copy again.');

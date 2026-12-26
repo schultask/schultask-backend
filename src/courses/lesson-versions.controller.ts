@@ -1,3 +1,4 @@
+import { CourseLockGuard } from './course-lock';
 import { Controller, Get, HttpCode, Param, Post, Req, UseGuards, UseInterceptors } from '@nestjs/common';
 import { PublishedCourseAuditInterceptor } from '../audit/published-course-audit.interceptor';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
@@ -10,7 +11,7 @@ type AbilityRequest = { ability: AppAbility };
 
 // Earlier states of a lesson, saved before the AI rewrote it or a version was put back. Newest first.
 @Controller('modules/:moduleId/lessons/:lessonId/versions')
-@UseGuards(JwtAuthGuard, AbilityGuard)
+@UseGuards(JwtAuthGuard, AbilityGuard, CourseLockGuard)
 @UseInterceptors(PublishedCourseAuditInterceptor)
 export class LessonVersionsController {
   constructor(private readonly versions: LessonVersionsService) {}

@@ -1,3 +1,4 @@
+import { assertAiAllowed } from '../courses/course-lock';
 import { NotFoundException } from '@nestjs/common';
 import { OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq';
 import { Job } from 'bullmq';
@@ -52,8 +53,11 @@ export class AiOutlineProcessor extends WorkerHost {
       include: { modules: true },
     });
     if (!course) throw new NotFoundException('Course not found');
+    assertAiAllowed(course);
 
     const outline = await this.llm.generateOutline(course.title, description, sections);
+    // Again after the slow model call: the course may have been published meanwhile.
+    assertAiAllowed(await this.prisma.course.findUniqueOrThrow({ where: { id: courseId } }));
     const sortOrderOffset = course.modules.length;
 
     await this.prisma.course.update({

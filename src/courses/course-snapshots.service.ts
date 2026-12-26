@@ -72,7 +72,7 @@ export class CourseSnapshotsService {
       this.prisma.enrollment.count({ where: { courseId } }),
     ]);
     if (!snapshot) throw new NotFoundException('Snapshot not found');
-    if (course.status !== 'draft') throw new ConflictException('A published course cannot be put back. Unpublish it first.');
+    if (course.status !== 'draft') throw new ConflictException('A published course cannot be put back.');
     if (course.aiJobId) throw new ConflictException('The AI is writing this course. Wait for it to finish.');
     if (enrolled > 0) throw new ConflictException('People already started this course, so an earlier outline cannot be put back.');
 

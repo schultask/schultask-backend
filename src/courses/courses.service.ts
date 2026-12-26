@@ -91,7 +91,8 @@ export class CoursesService {
   }
 
   async publish(ability: AppAbility, actor: Actor, id: string) {
-    await this.findCourseOrThrow(ability, id, 'publish');
+    const course = await this.findCourseOrThrow(ability, id, 'publish');
+    if (course.aiJobId) throw apiError(HttpStatus.CONFLICT, 'draft_running', 'The AI is still writing this course. Publish it when it has finished.');
     const tree = await this.prisma.course.findUniqueOrThrow({ where: { id }, include: courseTreeInclude });
     const blockers = blockersOf(qualityChecks(tree));
     if (blockers.length > 0) throw apiError(HttpStatus.UNPROCESSABLE_ENTITY, 'publish_blocked', blockers[0].message);

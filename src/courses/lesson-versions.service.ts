@@ -1,4 +1,4 @@
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AppAbility } from '../casl/casl-ability.factory';
@@ -59,11 +59,6 @@ export class LessonVersionsService {
     await this.courses.findLessonOrThrow(ability, moduleId, lessonId, 'update');
     const version = await this.prisma.lessonVersion.findFirst({ where: { id: versionId, lessonId } });
     if (!version) throw new NotFoundException('Version not found');
-    const module = await this.prisma.module.findUniqueOrThrow({ where: { id: moduleId }, select: { courseId: true } });
-    // The blocks are made new, which would erase what learners already finished in them.
-    if ((await this.prisma.enrollment.count({ where: { courseId: module.courseId } })) > 0) {
-      throw new ConflictException('People already started this course, so a lesson cannot be put back. Duplicate the course to work on an earlier version.');
-    }
     await this.snapshot(lessonId, 'restore');
     const blocks = version.blocks as unknown as StoredBlock[];
     await this.prisma.$transaction([

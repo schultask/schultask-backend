@@ -1,3 +1,4 @@
+import { assertAiAllowed, CourseLockGuard } from '../courses/course-lock';
 import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, HttpCode, NotFoundException, Param, Post, Req, Res, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { InjectQueue } from '@nestjs/bullmq';
@@ -67,6 +68,7 @@ export class AiController {
   ) {
     await this.assertDraftingEnabled(user.orgId);
     const course = await this.courses.findCourseOrThrow(req.ability, dto.courseId, 'update');
+    assertAiAllowed(course);
     await this.usage.consume(user.orgId, 'draft');
     await this.prisma.aiDraftLog.create({ data: { orgId: user.orgId, courseId: course.id, courseTitle: course.title, createdBy: user.id } });
     const job = await this.queue.add('generate', {
@@ -134,6 +136,7 @@ export class AiController {
   }
 
   @Post('courses/:id/sources')
+  @UseGuards(CourseLockGuard)
   @CheckAbility('update', 'Course')
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_ATTACHMENT_BYTES * 2 } }))
   async addSource(@Req() req: AbilityRequest, @CurrentUser() user: CurrentUserPayload, @Param('id') id: string, @UploadedFile() file?: Express.Multer.File) {
@@ -145,6 +148,7 @@ export class AiController {
   }
 
   @Delete('courses/:id/sources/:sourceId')
+  @UseGuards(CourseLockGuard)
   @HttpCode(204)
   @CheckAbility('update', 'Course')
   async removeSource(@Req() req: AbilityRequest, @CurrentUser() user: CurrentUserPayload, @Param('id') id: string, @Param('sourceId') sourceId: string) {
@@ -173,7 +177,7 @@ export class AiController {
       include: { module: { select: { courseId: true } }, blocks: { where: { type: 'text' }, orderBy: { sortOrder: 'asc' }, take: 1 } },
     });
     if (!lesson) throw new NotFoundException('Lesson not found');
-    await this.courses.findCourseOrThrow(req.ability, lesson.module.courseId, 'update');
+    assertAiAllowed(await this.courses.findCourseOrThrow(req.ability, lesson.module.courseId, 'update'));
     const body = (lesson.blocks[0]?.contentJson as { body?: string } | null)?.body?.trim();
     if (!body) throw new BadRequestException('This lesson has no text to work on');
     await this.usage.consume(user.orgId, 'suggest');
@@ -201,7 +205,7 @@ export class AiController {
     });
     if (!lesson) throw new NotFoundException('Lesson not found');
     const course = lesson.module.course;
-    await this.courses.findCourseOrThrow(req.ability, course.id, 'update');
+    await this.assertStillDraft(req.ability, course.id);
     const block = lesson.blocks[0];
     if (!block) throw new BadRequestException('This lesson has no text block to write into');
     if ((block.contentJson as { body?: string } | null)?.body?.trim()) throw new BadRequestException('This lesson already has text. Use the edit actions instead.');
@@ -216,11 +220,8 @@ export class AiController {
     }
   }
 
-  // FA1.2.5: AI output is never published by itself. A regenerate saves straight into the course, so it
-  // is only for drafts.
   private async assertStillDraft(ability: AppAbility, courseId: string) {
-    const course = await this.courses.findCourseOrThrow(ability, courseId, 'update');
-    if (course.status !== 'draft') throw apiError(409, 'course_published', 'A published course cannot be written again by AI. Edit it, or make a new course.');
+    assertAiAllowed(await this.courses.findCourseOrThrow(ability, courseId, 'update'));
   }
 
   // Writes a lesson again and replaces its blocks. The page asks the author first, because edits to the old blocks are lost.
@@ -241,12 +242,14 @@ export class AiController {
     if (lesson.blocks.some((b) => b.type === 'quiz')) throw apiError(400, 'lesson_is_quiz', 'This lesson is a quiz. Regenerate its quiz block instead.');
     await this.usage.consume(user.orgId, 'suggest');
     const titles = course.modules.flatMap((m) => m.lessons.map((l) => l.title));
+    let written;
     try {
-      const written = await this.llm.writeLesson(await this.contextOf(course), course.title, lesson.module.title, lesson.title, titles, undefined, dto.instruction?.trim());
-      await this.drafts.saveLesson(id, written.blocks, written.estimatedMinutes);
+      written = await this.llm.writeLesson(await this.contextOf(course), course.title, lesson.module.title, lesson.title, titles, undefined, dto.instruction?.trim());
     } catch {
       throw apiError(502, 'ai_unavailable', 'The AI service did not answer. Try again.');
     }
+    await this.assertStillDraft(req.ability, course.id);
+    await this.drafts.saveLesson(id, written.blocks, written.estimatedMinutes);
     return this.prisma.lessonBlock.findMany({ where: { lessonId: id }, orderBy: { sortOrder: 'asc' } });
   }
 
@@ -274,6 +277,7 @@ export class AiController {
       throw apiError(502, 'ai_unavailable', 'The AI service did not answer. Try again.');
     }
     if (!content || blockContentProblem(block.type, content)) throw apiError(400, 'block_not_regenerable', 'The AI cannot write this kind of block.');
+    await this.assertStillDraft(req.ability, course.id);
     await this.versions.snapshot(block.lessonId, 'ai_block');
     return this.prisma.lessonBlock.update({ where: { id }, data: { contentJson: content as Prisma.InputJsonValue } });
   }
@@ -282,7 +286,7 @@ export class AiController {
   @Post('courses/:id/regenerate')
   @CheckAbility('update', 'Course')
   async regenerateCourse(@Req() req: AbilityRequest, @CurrentUser() user: CurrentUserPayload, @Param('id') id: string, @Body() dto: RegenerateDto) {
-    await this.courses.findCourseOrThrow(req.ability, id, 'update');
+    await this.assertStillDraft(req.ability, id);
     return this.drafts.restart(user, id, dto.instruction?.trim());
   }
 

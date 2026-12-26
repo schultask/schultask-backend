@@ -23,6 +23,8 @@ import { AppAbility } from '../casl/casl-ability.factory';
 import { CurrentUser, CurrentUserPayload } from '../auth/current-user.decorator';
 import { CoursesService } from './courses.service';
 import { StudioService } from './studio.service';
+import { CourseLockGuard } from './course-lock';
+import { CourseCopyService } from './course-copy.service';
 import { CreateCourseDto } from './dto/create-course.dto';
 import { UpdateCourseDto } from './dto/update-course.dto';
 
@@ -38,12 +40,20 @@ export class CoursesController {
   constructor(
     private readonly courses: CoursesService,
     private readonly studio: StudioService,
+    private readonly copies: CourseCopyService,
   ) {}
 
   @Post()
   @CheckAbility('create', 'Course')
   create(@CurrentUser() user: CurrentUserPayload, @Body() dto: CreateCourseDto) {
     return this.courses.create(user.orgId, user.id, dto);
+  }
+
+  // The way to change a course that learners started: a new draft with the same content.
+  @Post(':id/copy')
+  @CheckAbility('create', 'Course')
+  copy(@Req() req: AbilityRequest, @CurrentUser() user: CurrentUserPayload, @Param('id') id: string) {
+    return this.copies.copy(req.ability, user, id);
   }
 
   @Get()
@@ -78,6 +88,7 @@ export class CoursesController {
   }
 
   @Patch(':id')
+  @UseGuards(CourseLockGuard)
   @CheckAbility('update', 'Course')
   update(@Req() req: AbilityRequest, @CurrentUser() user: CurrentUserPayload, @Param('id') id: string, @Body() dto: UpdateCourseDto) {
     return this.courses.update(req.ability, user, id, dto);
@@ -91,6 +102,7 @@ export class CoursesController {
   }
 
   @Post(':id/thumbnail')
+  @UseGuards(CourseLockGuard)
   @CheckAbility('update', 'Course')
   @UseInterceptors(
     FileInterceptor('file', {

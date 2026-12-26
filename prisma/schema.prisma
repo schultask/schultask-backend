@@ -219,6 +219,8 @@ model Course {
   repeatEveryMonths      Int?             @map("repeat_every_months")
   // When the course was last published; null while a draft.
   publishedAt            DateTime?        @map("published_at")
+  // When the first learner started. Set by a database trigger and never cleared: from then on the course cannot be edited.
+  learnerStartedAt       DateTime?        @map("learner_started_at")
   // Running AI draft job of this course; cleared when the job ends.
   aiJobId                String?          @map("ai_job_id")
   // Set while an AI draft waits for the author to approve its outline: what the job needs to write the lessons later.
