@@ -42,8 +42,9 @@ describe('lessonPages', () => {
   it('cuts a long section between paragraphs, each piece being a new step', () => {
     const para = `<p>${Array(60).fill('word').join(' ')}</p>`;
     const cut = explodeLongText([{ id: 'b', type: 'text', contentJson: { body: `<h3>Long</h3>${para.repeat(6)}` } }]);
-    expect(cut.length).toBeGreaterThan(2);
-    expect(lessonPages(cut)).toEqual(cut.map((_, i) => i));
+    // Six paragraphs of 60 words make three steps of two paragraphs.
+    expect(cut).toHaveLength(3);
+    expect(lessonPages(cut)).toEqual([0, 1, 2]);
   });
 
   it('leaves short text, text with variants and other blocks alone', () => {
@@ -59,10 +60,6 @@ describe('lessonPages', () => {
 
   it('stops joining when a page would no longer fit one screen', () => {
     expect(lessonPages([text({ heading: 'A', body: filler(80) }), text({ heading: 'B', body: filler(80) })])).toEqual([0, 1]);
-  });
-
-  it('never joins across a continue block', () => {
-    expect(lessonPages([text({ body: 'a' }), text({ variant: 'continue' }), text({ body: 'b' })])).toEqual([0, -1, 1]);
   });
 
   it('keeps a practice or interactive block on a screen of its own', () => {

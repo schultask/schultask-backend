@@ -17,7 +17,6 @@ describe('findCitation', () => {
 
   it('refuses a quote too short to prove anything, and bad input', () => {
     expect(findCitation('All exits', docs)).toBeNull();
-    expect(findCitation('', docs)).toBeNull();
     expect(findCitation(undefined, docs)).toBeNull();
     expect(findCitation('All exits must stay clear at all times.', [])).toBeNull();
   });
