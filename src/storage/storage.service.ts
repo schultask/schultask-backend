@@ -37,6 +37,10 @@ export class StorageService implements OnModuleInit {
     await this.minio.putObject(this.bucket, key, stream, undefined, { 'Content-Type': contentType });
   }
 
+  async copyObject(fromKey: string, toKey: string): Promise<void> {
+    await this.minio.copyObject(this.bucket, toKey, `/${this.bucket}/${fromKey}`);
+  }
+
   async getObjectStream(key: string): Promise<Readable> {
     return this.minio.getObject(this.bucket, key);
   }

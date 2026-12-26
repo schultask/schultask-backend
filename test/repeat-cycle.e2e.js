@@ -64,19 +64,17 @@ describe('repeat training, named results and AI on live courses', () => {
     assert.match(csv, new RegExp(`${f.learner.email}.*${STATEMENT}`));
   });
 
-  it('keeps a completion when lessons are added later, and counts the course version up', async () => {
+  it('keeps a completion when the course gains lessons afterwards', async () => {
     const f = await finished();
     const before = await f.enrollment();
-    const added = await h.api('POST', `/modules/${f.read.moduleId}/lessons`, admin, { title: 'New rule', sortOrder: 2 });
-    assert.equal(added.status, 201);
-    await h.api('POST', `${f.lesson(added.data.id)}/open`, f.learner);
-    await h.api('POST', `${f.lesson(added.data.id)}/complete`, f.learner);
-    await h.api('POST', `/modules/${f.read.moduleId}/lessons`, admin, { title: 'Another rule', sortOrder: 3 });
+    // Authors cannot edit a started course any more. Courses changed before the lock existed still look like this.
+    const added = await h.db.lesson.create({ data: { moduleId: f.read.moduleId, title: 'New rule', sortOrder: 2 } });
+    await h.api('POST', `${f.lesson(added.id)}/open`, f.learner);
+    await h.api('POST', `${f.lesson(added.id)}/complete`, f.learner);
+    await h.db.lesson.create({ data: { moduleId: f.read.moduleId, title: 'Another rule', sortOrder: 3 } });
     await h.api('POST', `${f.lesson(f.read.id)}/complete`, f.learner);
     const after = await f.enrollment();
     assert.deepEqual([after.status, after.completedAt], ['completed', before.completedAt]);
-    await new Promise((r) => setTimeout(r, 300));
-    assert.equal((await h.db.course.findUniqueOrThrow({ where: { id: f.course.id } })).version, f.course.version + 2);
   });
 
   it('shows managers no single result through the assignment list', async () => {

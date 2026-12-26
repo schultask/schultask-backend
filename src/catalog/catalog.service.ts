@@ -1,3 +1,4 @@
+import { copyModules } from '../courses/course-tree-copy';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -146,29 +147,7 @@ export class CatalogService {
           topicTags: source.topicTags,
           learningOutcomes: source.learningOutcomes,
           certificateValidMonths: source.certificateValidMonths,
-          modules: {
-            create: source.modules.map((m) => ({
-              title: m.title,
-              sortOrder: m.sortOrder,
-              lessons: {
-                create: m.lessons.map((l) => ({
-                  title: l.title,
-                  sortOrder: l.sortOrder,
-                  durationMinutes: l.durationMinutes,
-                  required: l.required,
-                  tags: l.tags,
-                  blocks: {
-                    create: l.blocks.map((b) => ({
-                      type: b.type,
-                      contentUrl: b.contentUrl,
-                      sortOrder: b.sortOrder,
-                      ...(b.contentJson === null ? {} : { contentJson: b.contentJson as Prisma.InputJsonValue }),
-                    })),
-                  },
-                })),
-              },
-            })),
-          },
+          modules: copyModules(source.modules),
         },
       });
       await this.audit.log({ orgId: actor.orgId, userId: actor.id, action: 'course.added_from_catalog', objectType: 'course', objectId: copy.id, details: { catalogCourseId: source.id, title: source.title } });

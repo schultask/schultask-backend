@@ -12,6 +12,8 @@ describe('a server without an AI provider', () => {
     h = await startApp();
     admin = await (await h.company()).person('admin');
     c = await publishedCourse(h, admin);
+    // The AI author works on drafts only.
+    await h.db.course.update({ where: { id: c.course.id }, data: { status: 'draft' } });
   });
   after(() => h.app.close());
 

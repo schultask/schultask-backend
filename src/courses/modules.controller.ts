@@ -1,3 +1,4 @@
+import { CourseLockGuard } from './course-lock';
 import { PublishedCourseAuditInterceptor } from '../audit/published-course-audit.interceptor';
 import { Body, Controller, Delete, HttpCode, Param, Patch, Post, Req, UseGuards, UseInterceptors } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
@@ -15,7 +16,7 @@ type AbilityRequest = { ability: AppAbility };
 // parent course through CoursesService, which is what actually enforces
 // org scoping (see the comment on Module in schema.prisma).
 @Controller('courses/:courseId/modules')
-@UseGuards(JwtAuthGuard, AbilityGuard)
+@UseGuards(JwtAuthGuard, AbilityGuard, CourseLockGuard)
 @UseInterceptors(PublishedCourseAuditInterceptor)
 export class ModulesController {
   constructor(private readonly courses: CoursesService) {}
