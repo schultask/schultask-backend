@@ -15,9 +15,11 @@ describe('default quizzes and small courses give nothing away', () => {
     const { maxAttempts: _, ...unlimited } = QUIZ;
     await h.db.lessonBlock.update({ where: { id: c.quiz.id }, data: { contentJson: unlimited } });
     enrollmentId = await assign(h, admin, c.course.id, learner);
-    // A finished learner, so there is a result that could leak.
+    // A finished learner who confirmed a statement, so every report has a row that could leak.
+    const ack = await h.db.lessonBlock.create({ data: { lessonId: c.read.id, type: 'acknowledgement', sortOrder: 1, contentJson: { text: 'I have read the rules.' } } });
     const lesson = (id) => `/enrollments/${enrollmentId}/lessons/${id}`;
     await h.api('POST', `${lesson(c.read.id)}/open`, learner);
+    assert.equal((await h.api('POST', `${lesson(c.read.id)}/blocks/${ack.id}/acknowledge`, learner)).status, 204);
     await h.api('POST', `${lesson(c.read.id)}/complete`, learner);
   });
   after(() => h.app.close());

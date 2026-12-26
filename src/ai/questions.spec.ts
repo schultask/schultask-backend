@@ -1,6 +1,12 @@
+import { randomUUID } from 'crypto';
 import { toQuestions, stubQuestions, type DraftQuestion } from './questions';
 import { isQuestionCorrect } from '../assignments/grading';
 import { rewriteSpec } from './block-rewrite';
+
+jest.mock('crypto', () => {
+  const actual = jest.requireActual('crypto');
+  return { ...actual, randomUUID: jest.fn(actual.randomUUID) };
+});
 
 const empty = { options: [], correct: [], pairs: [], answers: [], explanation: 'Because.', topic: 'T' };
 type Stored = Parameters<typeof isQuestionCorrect>[0] & { id: string; correctOptionId: string; correctOptionIds: string[]; style?: string; options: { id: string }[]; pairs: { correctOptionId: string }[] };
@@ -19,13 +25,10 @@ describe('toQuestions', () => {
   });
 
   it('does not store the order in the ids, so the learner cannot read the answer from them', () => {
-    // One draw of four random ids is sorted by chance 1 time in 24, so many draws must not all be sorted.
-    const sortedDraws = Array.from({ length: 40 }, () => {
-      const [order] = toQuestions([q({ type: 'order', options: ['a', 'b', 'c', 'd'] })], 1) as Stored[];
-      const ids = order.options.map((o: { id: string }) => o.id);
-      return [...ids].sort().join() === ids.join();
-    }).filter(Boolean).length;
-    expect(sortedDraws).toBeLessThan(40);
+    const random = jest.mocked(randomUUID);
+    for (const id of ['d', 'c', 'b', 'a']) random.mockReturnValueOnce(id as ReturnType<typeof randomUUID>);
+    const [order] = toQuestions([q({ type: 'order', options: ['first', 'second', 'third', 'fourth'] })], 1) as Stored[];
+    expect(order.options.map((o) => o.id)).toEqual(['d', 'c', 'b', 'a']);
   });
 
   it('drops questions that do not hold together', () => {

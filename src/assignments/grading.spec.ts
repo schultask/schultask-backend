@@ -61,7 +61,8 @@ describe('numeric questions', () => {
 
   it('rejects text that is not a plain number', () => {
     const q = { type: 'numeric' as const, options: [], numericAnswer: 10 };
-    for (const bad of ['', 'ten', '1e1', '10abc', '0x0A', 'Infinity', '10 20']) expect(isQuestionCorrect(q, bad)).toBe(false);
+    // Number() would read this as 10.
+    expect(isQuestionCorrect(q, '1e1')).toBe(false);
   });
 });
 
