@@ -63,3 +63,44 @@ describe('default quizzes and small courses give nothing away', () => {
     assert.doesNotMatch(csv, /SCH-\d{4}-\d{5}/);
   });
 });
+
+describe('survey and essay responses', () => {
+  let h, admin, manager, c, learners;
+  const at = (minute) => new Date(Date.UTC(2026, 0, 1, 0, minute));
+
+  before(async () => {
+    h = await startApp();
+    const { org, person } = await h.company();
+    await h.db.organization.update({ where: { id: org.id }, data: { managersSeeNamedResults: false } });
+    admin = await person('admin');
+    manager = await person('manager');
+    c = await publishedCourse(h, admin);
+    learners = [await person('learner', 'first'), await person('learner', 'second')];
+    const questions = [
+      { id: 'q1', type: 'survey', prompt: 'How was it?', options: [{ id: 'a', text: 'Good' }, { id: 'b', text: 'Bad' }] },
+      { id: 'q2', type: 'essay', prompt: 'Any comment?', options: [] },
+      QUIZ.questions[0],
+    ];
+    await h.db.lessonBlock.update({ where: { id: c.quiz.id }, data: { contentJson: { questions } } });
+    // The first learner tried twice. Only the newest attempt counts.
+    const attempts = [[learners[0], 1, { q1: 'a', q2: 'old' }], [learners[0], 2, { q1: 'b', q2: 'from first' }], [learners[1], 3, { q1: 'b', q2: 'from second' }]];
+    for (const [learner, minute, responses] of attempts) {
+      await h.db.learningEvent.create({ data: { orgId: org.id, userId: learner.id, verb: 'quiz_submitted', objectType: 'block', objectId: c.quiz.id, result: { responses }, createdAt: at(minute) } });
+    }
+  });
+  after(() => h.app.close());
+
+  const responses = async (who) => (await h.api('GET', `/analytics/course/${c.course.id}/responses`, who)).data.questions;
+
+  it('shows the latest answers of each learner, with names, newest first', async () => {
+    const [survey, essay, ...rest] = await responses(admin);
+    assert.equal(rest.length, 0);
+    assert.deepEqual(survey.options.map((o) => [o.id, o.count, o.pct]), [['a', 0, 0], ['b', 2, 100]]);
+    assert.deepEqual(essay.answers, [{ text: 'from second', at: at(3).toISOString(), name: 'second' }, { text: 'from first', at: at(2).toISOString(), name: 'first' }]);
+  });
+
+  it('hides a question answered by fewer than five people when names are off', async () => {
+    const [, essay] = await responses(manager);
+    assert.deepEqual([essay.shown, essay.answeredCount, essay.answers], [false, 2, []]);
+  });
+});
